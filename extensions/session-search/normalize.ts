@@ -40,7 +40,7 @@ export function deriveRepoRootForPath(absPath: string): string | undefined {
 
   while (true) {
     if (existsSync(path.join(current, ".git"))) {
-      return current;
+      return normalizeAbsolute(current);
     }
 
     const parent = path.dirname(current);
@@ -76,9 +76,9 @@ export function deriveSessionRepoRoots(
 }
 
 export function matchesRepoRoot(repoRoot: string, repoQuery: string): boolean {
-  const normalizedRepoRoot = path.normalize(repoRoot);
+  const normalizedRepoRoot = normalizeSearchPath(repoRoot);
   const normalizedQuery = normalizeSearchPath(repoQuery);
-  if (!normalizedQuery) {
+  if (!normalizedRepoRoot || !normalizedQuery) {
     return false;
   }
 

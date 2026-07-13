@@ -1,5 +1,5 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import {
   createAgentSession,
   DefaultResourceLoader,
@@ -7,6 +7,7 @@ import {
   getAgentDir,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
+import type { RouteAuditRecord } from "pi-agent-router";
 import { type Static, Type } from "typebox";
 import { resolveConfiguredModel } from "../shared/model.ts";
 import {
@@ -32,7 +33,7 @@ import {
 const SEARCH_SESSION_TOOL_NAME = "session_search";
 const SESSION_READ_TOOL_NAME = "session_read";
 const PROVIDE_RESULTS_TOOL_NAME = "provide_results";
-const SESSION_ASK_AGENT_TOOLS = [
+export const SESSION_ASK_AGENT_TOOLS = [
   "read",
   "grep",
   "find",
@@ -118,25 +119,25 @@ export interface SessionAskAgentResult {
   answer: string;
   relevantFiles: Array<{ path: string; reason: string }>;
   debugSessionPath?: string | undefined;
+  routeAudit?: RouteAuditRecord | undefined;
 }
 
-export async function runSessionAskAgent(params: {
-  ctx: ExtensionContext;
+export interface SessionAskAttempt {
+  cwd: string;
+  prompt: string;
+  systemPrompt: string;
+  tools: string[];
+  customTools: ToolDefinition[];
+  captureResult(debugSessionPath?: string): SessionAskAgentResult | undefined;
+}
+
+export function createSessionAskAttempt(params: {
+  navigationData: SessionNavigationData;
   target: SessionLineageRow;
   question: string;
   indexPath: string;
-  askSettings: AskSettings | undefined;
-  thinkingLevel: ThinkingLevel | undefined;
-  signal?: AbortSignal | undefined;
-}): Promise<SessionAskAgentResult | undefined> {
-  const navigationData = loadSessionNavigationData(params.target.sessionPath);
-  const model =
-    resolveConfiguredModel(params.ctx.modelRegistry.getAvailable(), params.askSettings?.model) ??
-    params.ctx.model;
-  if (!model) {
-    throw new Error("No active model is available for session_ask.");
-  }
-
+}): SessionAskAttempt {
+  const { navigationData } = params;
   let capturedArguments: ProvideResultsArgs | undefined;
   const searchSessionTool = defineTool({
     name: SEARCH_SESSION_TOOL_NAME,
@@ -156,10 +157,7 @@ export async function runSessionAskAgent(params: {
           limit: toolParams.limit ?? 50,
         }),
       );
-
       if (!hits) {
-        const noHits: SessionAskSearchHit[] = [];
-        const searchUnavailable: boolean = true;
         return {
           content: [
             {
@@ -167,10 +165,12 @@ export async function runSessionAskAgent(params: {
               text: "Session search is unavailable because the session index could not be opened. Navigate with the Session Map and session_read instead.",
             },
           ],
-          details: { hits: noHits, searchUnavailable } as SearchSessionToolDetails,
+          details: {
+            hits: [] as SessionAskSearchHit[],
+            searchUnavailable: true,
+          } as SearchSessionToolDetails,
         };
       }
-
       const formattedHits = hits.map((hit) => ({
         entryId: hit.entryId,
         sourceKind: hit.sourceKind,
@@ -180,22 +180,12 @@ export async function runSessionAskAgent(params: {
         branch: findBranchesForEntry(navigationData, hit.entryId),
         span: findSpanForEntry(navigationData, hit.entryId),
       }));
-
       return {
-        content: [
-          {
-            type: "text" as const,
-            text: formatSearchSessionHits(formattedHits),
-          },
-        ],
-        details: {
-          hits: formattedHits,
-          searchUnavailable: false as boolean,
-        } as SearchSessionToolDetails,
+        content: [{ type: "text" as const, text: formatSearchSessionHits(formattedHits) }],
+        details: { hits: formattedHits, searchUnavailable: false } as SearchSessionToolDetails,
       };
     },
   });
-
   const sessionReadTool = defineTool({
     name: SESSION_READ_TOOL_NAME,
     label: "Read target session entries",
@@ -217,17 +207,11 @@ export async function runSessionAskAgent(params: {
         body: toolParams.body,
       });
       return {
-        content: [
-          {
-            type: "text" as const,
-            text: formatSessionReadResult(readResult),
-          },
-        ],
+        content: [{ type: "text" as const, text: formatSessionReadResult(readResult) }],
         details: readResult,
       };
     },
   });
-
   const provideResultsTool = defineTool({
     name: PROVIDE_RESULTS_TOOL_NAME,
     label: "Provide session ask result",
@@ -240,26 +224,61 @@ export async function runSessionAskAgent(params: {
     execute: async (_toolCallId, toolParams: ProvideResultsArgs) => {
       capturedArguments = toolParams;
       return {
-        content: [
-          {
-            type: "text" as const,
-            text: "Session ask result captured. Stopping.",
-          },
-        ],
+        content: [{ type: "text" as const, text: "Session ask result captured. Stopping." }],
         details: toolParams,
         terminate: true,
       };
     },
   });
+  return {
+    cwd: navigationData.header.cwd,
+    prompt: buildNavigationPrompt(navigationData, params.question),
+    systemPrompt: SESSION_ASK_NAVIGATION_SYSTEM_PROMPT,
+    tools: [...SESSION_ASK_AGENT_TOOLS],
+    customTools: [searchSessionTool, sessionReadTool, provideResultsTool],
+    captureResult(debugSessionPath?: string) {
+      if (!capturedArguments) return undefined;
+      return {
+        answer: capturedArguments.answer.trim(),
+        relevantFiles: capturedArguments.relevantFiles ?? [],
+        ...(debugSessionPath ? { debugSessionPath } : {}),
+      };
+    },
+  };
+}
 
-  const cwd = navigationData.header.cwd;
+export async function runSessionAskAgent(params: {
+  ctx: ExtensionContext;
+  target: SessionLineageRow;
+  question: string;
+  indexPath: string;
+  askSettings: AskSettings | undefined;
+  thinkingLevel: ThinkingLevel | undefined;
+  signal?: AbortSignal | undefined;
+}): Promise<SessionAskAgentResult | undefined> {
+  const navigationData = loadSessionNavigationData(params.target.sessionPath);
+  const model =
+    resolveConfiguredModel(params.ctx.modelRegistry.getAvailable(), params.askSettings?.model) ??
+    params.ctx.model;
+  if (!model) {
+    throw new Error("No active model is available for session_ask.");
+  }
+
+  const attempt = createSessionAskAttempt({
+    navigationData,
+    target: params.target,
+    question: params.question,
+    indexPath: params.indexPath,
+  });
+
+  const cwd = attempt.cwd;
   const resourceLoader = new DefaultResourceLoader({
     cwd,
     agentDir: getAgentDir(),
     noExtensions: true,
     noPromptTemplates: true,
     noSkills: true,
-    appendSystemPromptOverride: (base) => [...base, SESSION_ASK_NAVIGATION_SYSTEM_PROMPT],
+    appendSystemPromptOverride: (base) => [...base, attempt.systemPrompt],
   });
   await resourceLoader.reload();
 
@@ -275,8 +294,8 @@ export async function runSessionAskAgent(params: {
     model,
     modelRegistry: params.ctx.modelRegistry,
     ...(thinkingLevel ? { thinkingLevel } : {}),
-    tools: SESSION_ASK_AGENT_TOOLS,
-    customTools: [searchSessionTool, sessionReadTool, provideResultsTool],
+    tools: attempt.tools,
+    customTools: attempt.customTools,
     resourceLoader,
     sessionManager,
   });
@@ -292,13 +311,13 @@ export async function runSessionAskAgent(params: {
       return undefined;
     }
 
-    for (let attempt = 1; attempt <= MAX_SESSION_ASK_ATTEMPTS; attempt += 1) {
+    for (let attemptNumber = 1; attemptNumber <= MAX_SESSION_ASK_ATTEMPTS; attemptNumber += 1) {
       const prompt =
-        attempt === 1
-          ? buildNavigationPrompt(navigationData, params.question)
+        attemptNumber === 1
+          ? attempt.prompt
           : `You did not call ${PROVIDE_RESULTS_TOOL_NAME}. Continue from your prior work and call ${PROVIDE_RESULTS_TOOL_NAME} exactly once with the final markdown answer.`;
       await session.prompt(prompt);
-      if (capturedArguments) {
+      if (attempt.captureResult()) {
         break;
       }
     }
@@ -307,15 +326,7 @@ export async function runSessionAskAgent(params: {
     session.dispose();
   }
 
-  if (!capturedArguments) {
-    return undefined;
-  }
-
-  return {
-    answer: capturedArguments.answer.trim(),
-    relevantFiles: capturedArguments.relevantFiles ?? [],
-    ...(debugSessionPath ? { debugSessionPath } : {}),
-  };
+  return attempt.captureResult(debugSessionPath);
 }
 
 export function buildNavigationPrompt(data: SessionNavigationData, question: string): string {

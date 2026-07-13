@@ -56,7 +56,7 @@ describe("session-search db", () => {
   it("creates schema, reports status, and applies repo and file filters without ranking boosts", () => {
     const dir = testFs.createTempDir();
     const dbPath = path.join(dir, "index.sqlite");
-    const repoRoot = path.join(dir, "repo");
+    const repoRoot = path.join(dir, "repo").replaceAll("\\", "/");
 
     const db = openIndexDatabase(dbPath, { create: true });
     initializeSchema(db);

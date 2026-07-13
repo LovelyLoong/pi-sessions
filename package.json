@@ -1,16 +1,24 @@
 {
   "name": "pi-sessions",
-  "version": "0.6.0",
+  "version": "0.8.0",
   "type": "module",
-  "description": "Pi session search, ask, handoff, messaging, auto-titling, and indexing tools",
+  "description": "Maintained pi-sessions fork with Router-backed, bounded session_ask execution",
   "license": "MIT",
+  "private": true,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/thurstonsand/pi-sessions.git"
+    "url": "git+https://github.com/LovelyLoong/pi-sessions.git"
   },
-  "homepage": "https://github.com/thurstonsand/pi-sessions#readme",
+  "homepage": "https://github.com/LovelyLoong/pi-sessions#readme",
   "bugs": {
-    "url": "https://github.com/thurstonsand/pi-sessions/issues"
+    "url": "https://github.com/LovelyLoong/pi-sessions/issues"
+  },
+  "piSessionsFork": {
+    "upstream": "https://github.com/thurstonsand/pi-sessions.git",
+    "baselineTag": "v0.8.0",
+    "baselineCommit": "ebf9bf7aa06e7210f145eb53e29a33ad50f0d0be",
+    "customization": "Router-backed session_ask through pi-agent-router",
+    "publication": "git-only"
   },
   "keywords": [
     "pi-package"
@@ -19,8 +27,10 @@
     "node": ">=24 <26"
   },
   "files": [
+    "docs",
     "extensions",
-    "images"
+    "images",
+    "UPSTREAM.md"
   ],
   "pi": {
     "extensions": [
@@ -33,6 +43,13 @@
       "./extensions/session-search.ts"
     ]
   },
+  "piAgentRouterConsumer": {
+    "required": true,
+    "serviceId": "pi-agent-router",
+    "serviceContractVersion": 1,
+    "discoveryTopic": "pi-agent-router.service.discover.v1",
+    "missingOrAmbiguous": "fail-closed"
+  },
   "scripts": {
     "lint": "biome check .",
     "format": "biome format --write .",
@@ -42,14 +59,15 @@
     "prepare": "husky || true"
   },
   "dependencies": {
+    "pi-agent-router": "file:../pi-agent-router",
     "typebox": "^1.1.38"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.14",
-    "@earendil-works/pi-agent-core": "^0.80.2",
-    "@earendil-works/pi-ai": "^0.80.2",
-    "@earendil-works/pi-coding-agent": "^0.80.2",
-    "@earendil-works/pi-tui": "^0.80.2",
+    "@earendil-works/pi-agent-core": "0.80.6",
+    "@earendil-works/pi-ai": "0.80.6",
+    "@earendil-works/pi-coding-agent": "0.80.6",
+    "@earendil-works/pi-tui": "0.80.6",
     "@types/node": "^25.6.2",
     "husky": "^9.1.7",
     "lint-staged": "^17.0.3",

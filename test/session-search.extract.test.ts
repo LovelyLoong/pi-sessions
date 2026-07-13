@@ -12,7 +12,7 @@ afterEach(() => {
 describe("extractSessionRecord", () => {
   it("extracts session metadata, file touches, and repo roots", () => {
     const root = testFs.createTempDir();
-    const repoRoot = testFs.ensureDir(path.join(root, "repo"));
+    const repoRoot = testFs.ensureDir(path.join(root, "repo")).replaceAll("\\", "/");
     testFs.ensureDir(path.join(repoRoot, ".git"));
     const cwd = testFs.ensureDir(path.join(repoRoot, "app"));
 

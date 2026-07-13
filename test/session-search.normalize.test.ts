@@ -16,7 +16,7 @@ afterEach(() => {
 describe("session-search normalize", () => {
   it("normalizes relative paths and derives repo metadata", () => {
     const root = testFs.createTempDir();
-    const repoRoot = testFs.ensureDir(path.join(root, "repo"));
+    const repoRoot = testFs.ensureDir(path.join(root, "repo")).replaceAll("\\", "/");
     testFs.ensureDir(path.join(repoRoot, ".git"));
     const cwd = testFs.ensureDir(path.join(repoRoot, "src"));
 
@@ -32,8 +32,8 @@ describe("session-search normalize", () => {
 
   it("aggregates repo roots from cwd and modified files only", () => {
     const root = testFs.createTempDir();
-    const firstRepo = testFs.ensureDir(path.join(root, "repo-one"));
-    const secondRepo = testFs.ensureDir(path.join(root, "repo-two"));
+    const firstRepo = testFs.ensureDir(path.join(root, "repo-one")).replaceAll("\\", "/");
+    const secondRepo = testFs.ensureDir(path.join(root, "repo-two")).replaceAll("\\", "/");
     testFs.ensureDir(path.join(firstRepo, ".git"));
     testFs.ensureDir(path.join(secondRepo, ".git"));
 

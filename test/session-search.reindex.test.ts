@@ -24,7 +24,7 @@ describe("rebuildSessionIndex", () => {
     const sessionsDir = path.join(root, "sessions");
     const nestedDir = path.join(sessionsDir, "--repo--");
     const indexPath = path.join(root, "index.sqlite");
-    const repoRoot = testFs.ensureDir(path.join(root, "repo"));
+    const repoRoot = testFs.ensureDir(path.join(root, "repo")).replaceAll("\\", "/");
     testFs.ensureDir(path.join(repoRoot, ".git"));
     const cwd = testFs.ensureDir(path.join(repoRoot, "app"));
 

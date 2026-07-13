@@ -1,6 +1,10 @@
+<!-- markdownlint-disable MD013 -->
+
 # pi-sessions
 
 `pi-sessions` turns your old Pi sessions into something you can actually reuse. It gives you search, follow-up Q&A, deliberate handoffs into new child sessions, automatic session titles, and a local index that keeps future sessions searchable.
+
+> **Maintained fork:** This repository is `https://github.com/LovelyLoong/pi-sessions`, derived from the official [`thurstonsand/pi-sessions`](https://github.com/thurstonsand/pi-sessions) and published `pi-sessions@0.8.0` baseline. It is not the official npm package. The intentional customization routes `session_ask` through the sibling [`pi-agent-router`](https://github.com/LovelyLoong/pi-agent-router) package. See [`UPSTREAM.md`](UPSTREAM.md) for exact provenance and the update procedure.
 
 ## Screenshots
 
@@ -18,21 +22,32 @@
 
 ![session_ask tool](images/session_ask.png)
 
-## Install
+## Install this maintained fork
 
-Requires Pi `0.80.2` or newer and Node `>=24 <26`.
+Requires Pi `0.80.2` or newer and Node `>=24 <26`; Pi 0.80.6 on Node.js 24 is the verified baseline.
 
-**From npm** (recommended):
+Clone both public repositories as siblings because this fork intentionally depends on `file:../pi-agent-router`:
 
-```bash
-pi install npm:pi-sessions
+```powershell
+mkdir pi-packages
+cd pi-packages
+git clone https://github.com/LovelyLoong/pi-agent-router.git
+git clone https://github.com/LovelyLoong/pi-sessions.git
+
+cd pi-agent-router
+npm ci
+npm run check
+
+cd ..\pi-sessions
+npm ci
+npm run check
 ```
 
-If you want to run directly from a local clone while developing:
+Then add both local paths to Pi settings using the filtered activation example in [the routed install/activation/maintenance/rollback guide](docs/agent-router.md). Do not load this fork alongside npm `pi-sessions`; duplicate package identities would register the same tools/hooks twice.
 
-```bash
-pi -e /absolute/path/to/pi-sessions
-```
+Before activation, generate and review Router configuration, run static Doctor, preserve the existing extension filter, and back up settings. The pinned official npm package remains the rollback path and requires no session/index migration.
+
+If you want the unmodified official package instead, use `pi install npm:pi-sessions`; that release does not currently discover this Router service.
 
 ## Quick start
 
@@ -198,12 +213,15 @@ To change auto-titling settings, edit `~/.pi/agent/settings.json`:
 }
 ```
 
-## Development
+## Development and upstream maintenance
 
 ```bash
-npm install
+npm ci
 npm run check
 npm test
+npm audit --audit-level=high
 ```
 
-For an end-to-end manual flow, see [SMOKE.md](./SMOKE.md).
+GitHub source is the distribution boundary for this fork. `package.json` is marked private and there is no npm-release workflow, preventing accidental publication under the official package name.
+
+For every official update, follow [`UPSTREAM.md`](UPSTREAM.md): fetch the configured `upstream` remote, record the new baseline, integrate official changes while preserving the narrow Router boundary, and rerun both repositories plus clean sibling-clone/disposable Pi verification. For an end-to-end manual flow, see [SMOKE.md](./SMOKE.md).

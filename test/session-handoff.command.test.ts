@@ -277,6 +277,7 @@ function createPiApi(
     registerFlag: vi.fn(),
     getFlag: vi.fn(),
     registerMessageRenderer: vi.fn(),
+    registerEntryRenderer: vi.fn(),
     sendMessage: vi.fn(),
     sendUserMessage: vi.fn(),
     appendEntry: vi.fn(),
