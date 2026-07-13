@@ -70,6 +70,9 @@ npm run check
 cd ..\pi-sessions
 npm ci
 npm run check
+
+git remote add upstream https://github.com/thurstonsand/pi-sessions.git
+git remote set-url --push upstream DISABLED
 ```
 
 ## Remotes

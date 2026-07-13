@@ -1,4 +1,4 @@
-<!-- checkpoint-id: f9de57b7-21d1-47e8-abf7-84efa5c7b027 -->
+<!-- checkpoint-id: be204eb5-cabf-434e-a13a-b4ce357e1910 -->
 # Verification Ledger
 
 Allowed statuses: `unverified`, `passed`, `failed`, `blocked`, `deferred`.
@@ -16,7 +16,7 @@ Only `passed` counts as complete. Every `passed` row requires concrete evidence.
 | AC-008 | passed | Production session_ask uses requireConfiguredAgentRouterService, has no direct AgentRouterRuntime construction, and missing service fails before child execution. | 2026-07-13T03:02:54.820Z |
 | AC-009 | passed | Actual registered service host executes mini timeout to fresh luna success while sentinel remains private; focused and full 27-file/163-test checks pass. | 2026-07-13T03:02:54.820Z |
 | AC-010 | passed | Current settings select local Router plus the four-extension local pi-sessions source and contain no active npm entry; unrelated settings compare equal; fresh Pi package metadata and an independent verifier proved local sources, exactly one configured service, and session_ask with no extension errors; backup and untouched npm 0.8.0 remain reversible. | 2026-07-13T03:33:19.765Z |
-| AC-011 | unverified | — | — |
+| AC-011 | passed | LovelyLoong/pi-sessions main 70c95c6 descends from official ebf9bf7 via custom 9417aa8; CI 29224233130 passes after installing both siblings; latest clean public clones pass 9/56 and 27/163 with zero audits; disposable offline exactly-one Router/session_ask verification passes with no max/stderr/extension errors/paid requests; npm publication is blocked. | 2026-07-13T04:42:49.289Z |
 
 ## Verification Notes
 
@@ -41,6 +41,12 @@ Only `passed` counts as complete. Every `passed` row requires concrete evidence.
 
 - 2026-07-13T03:30:46.947Z: T009/AC-010 activation evidence — Real package selection now uses the filtered local fork and one local Router, fresh Pi verified exactly one configured provider plus `session_ask`, and the original filtered npm entry remains recoverable from the atomic backup. Existing foreground processes require restart/reload; paid routed-answer acceptance remains separate.
 
+- 2026-07-13T04:37:25.881Z: T010/T011/AC-011 publication evidence — Public maintained-fork history/provenance, personal origin plus fetch-only official upstream, npm-publication safeguards, SHA-pinned sibling CI, LF portability, latest clean sibling clone checks, and disposable offline Router/`session_ask` registration pass.
+
+- 2026-07-13T04:41:19.105Z: Final governance evidence — An explicit coordinator maintenance Pi process reported `coordination: coordinator`, `Workflow doctor: healthy.`, and `coordination: released` from the committed main worktree. T006 can close; all 11 criteria and all implementation/review tasks have evidence.
+
 - 2026-07-13T03:33:19.765Z: checkpoint 4817ac38-11a0-41c1-b5b2-3ebe5b78d996 — T009/AC-010 verified: real settings atomically replaced active npm pi-sessions with the filtered local Router-dependent fork, fresh Pi proved one configured Router provider and session_ask registration, and rollback remains intact.
 
 - 2026-07-13T04:04:19.164Z: checkpoint f9de57b7-21d1-47e8-abf7-84efa5c7b027 — T010/T700 verified: the fork is public-clone ready with exact official v0.8.0 provenance, UPSTREAM.md preservation workflow, npm-private metadata, inherited npm release removal, upstream-sync safeguards, sibling CI, 27/163 checks, zero audit, and strict OpenSpec.
+
+- 2026-07-13T04:42:49.289Z: checkpoint be204eb5-cabf-434e-a13a-b4ce357e1910 — Public maintained-fork publication is complete: all 11 criteria and T001-T011 pass; main 70c95c6 retains official v0.8.0 ancestry/provenance, safe upstream workflow and npm safeguards, successful sibling CI, clean clone checks, offline Router/session_ask verification, and healthy coordinator Workflow Doctor.

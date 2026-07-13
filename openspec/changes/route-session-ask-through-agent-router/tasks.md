@@ -17,7 +17,7 @@
 ## 3. End-to-End, Documentation, and Review
 
 - [x] T005 [AC-001] [AC-003] [AC-004] [AC-005] [AC-006] [AC-007] Run existing regressions plus disposable fake-provider and real Pi integration proving root-max independence, Router-input privacy, timeout→fallback success, no-config bounded failure, cancellation, search/read compatibility, and rollback runner compatibility; record exact evidence.
-- [ ] T006 [AC-001] [AC-002] [AC-003] [AC-004] [AC-005] [AC-006] [AC-007] Document sibling install/config/Doctor, baseline provenance, privacy/deadline/fallback semantics, maintenance/update, activation/rollback, then create the review packet, run strict OpenSpec/workflow doctor/LSP/Lens/npm audit/package-load checks, and leave human acceptance pending.
+- [x] T006 [AC-001] [AC-002] [AC-003] [AC-004] [AC-005] [AC-006] [AC-007] Document sibling install/config/Doctor, baseline provenance, privacy/deadline/fallback semantics, maintenance/update, activation/rollback, then create the review packet, run strict OpenSpec/workflow doctor/LSP/Lens/npm audit/package-load checks, and leave human acceptance pending.
 
 ## 4. Mandatory Router Service and Local Package Replacement
 
@@ -25,7 +25,7 @@
 - [x] T008 [AC-009] Re-run private task/payload, root-max, cancellation, output-contract, and actual timeout-to-fallback integration through the service host.
 - [x] T009 [AC-010] Back up real settings, explicitly write the reviewed Router starter, replace npm pi-sessions with the local Router-dependent package while preserving filters/unrelated settings, and verify real package/RPC service behavior plus rollback evidence.
 - [x] T010 [AC-011] Add public fork/package metadata, explicit official provenance and `UPSTREAM.md`, sibling clone/install instructions, fork-safe Node 24 CI, npm-private metadata, and remove/replace inherited npm-release automation.
-- [ ] T011 [AC-011] Configure repository-local author identity and official `upstream`, establish `main` from the recorded official baseline, create/push public `LovelyLoong/pi-sessions`, and verify fresh public sibling clones plus disposable offline Pi Router/`session_ask` registration.
+- [x] T011 [AC-011] Configure repository-local author identity and official `upstream`, establish `main` from the recorded official baseline, create/push public `LovelyLoong/pi-sessions`, and verify fresh public sibling clones plus disposable offline Pi Router/`session_ask` registration.
 
 ## Dependencies and Checkpoints
 
