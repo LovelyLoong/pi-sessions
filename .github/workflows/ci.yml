@@ -37,7 +37,11 @@ jobs:
           cache: npm
           cache-dependency-path: pi-sessions/package-lock.json
 
-      - name: Install dependencies
+      - name: Install Router dependencies
+        working-directory: pi-agent-router
+        run: npm ci
+
+      - name: Install maintained fork dependencies
         run: npm ci
 
       - name: Check
