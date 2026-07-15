@@ -18,7 +18,7 @@
 ## 3. Compliance, Regression, and Handoff
 
 - [x] T006 [AC-005] [AC-006] Prove all three workloads are owner-bound, bounded, process-isolated, cleanup-gated, private, and fail closed; run focused/full tests, LSP, protected-source lint verification, audit, strict OpenSpec, UTF-8/diff, and residue checks.
-- [ ] T007 [AC-006] Update package/docs and the global Supervisor ledger with exact local evidence, create local commits only, prepare the developer review handoff, and leave human acceptance, activation, push, merge, and publication pending.
+- [x] T007 [AC-006] Update package/docs and the global Supervisor ledger with exact local evidence, create local commits only, prepare the developer review handoff, and leave human acceptance, activation, push, merge, and publication pending.
 
 ## Dependencies and Stop Conditions
 

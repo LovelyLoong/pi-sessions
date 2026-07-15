@@ -1,43 +1,44 @@
-<!-- checkpoint-id: 95fc2698-182a-432c-a46e-deaf5e930fea -->
+<!-- checkpoint-id: df3a9911-e879-424d-903d-ce08f1151532 -->
 # Current Handoff
 
 > Keep this file concise and overwrite it at each checkpoint. Git preserves history.
 
-- **Last checkpoint:** 2026-07-15T03:06:45.266Z
-- **Branch / HEAD:** `work/migrate-pi-sessions-to-supervisor-v2` / `846cfb8aa258`
-- **Progress:** 5/6 acceptance criteria verified
-- **Task progress:** 6/7 implementation tasks complete
-- **Working tree:** `extensions/session-ask.ts`, `extensions/session-ask/agent.ts`, `extensions/session-ask/routed-agent.ts`, `extensions/session-ask/runner.ts`, `extensions/session-auto-title.ts`, `extensions/session-auto-title/generate.ts`, `extensions/session-auto-title/retitle.ts`, `extensions/session-auto-title/wizard.ts`, `extensions/session-handoff.ts`, `extensions/session-handoff/extract.ts`, `package.json`, `test/session-ask.routed.integration.test.ts`
+- **Last checkpoint:** 2026-07-15T03:17:00.195Z
+- **Branch / HEAD:** `work/migrate-pi-sessions-to-supervisor-v2` / `82a7af7c4d1a`
+- **Progress:** 6/6 acceptance criteria verified
+- **Task progress:** 7/7 implementation tasks complete
+- **Working tree:** `openspec/changes/migrate-pi-sessions-to-supervisor-v2/tasks.md`
 
 ## Current Focus
 
-Complete T007 package/docs/global ledger evidence and local reviewable commits, then stop before T110.
+T109 is implementation-complete and awaiting explicit developer review/authorization.
 
 ## Next Exact Action
 
-Update README/Router docs and review packet for Service V2 ask/handoff/title behavior, finalize OpenSpec evidence, commit pi-sessions locally, update/commit the Router global ledger, run final clean-tree checks, and request developer review without push or acceptance claim.
+Ask the developer to review T109 and separately authorize either pushing the local branches or beginning T110; do not perform either action implicitly.
 
 ## Blockers / Questions
 
-- None.
+- T110, push, merge, publication, paid probes, active settings/config/attestation cutover, and human acceptance require separate explicit authorization.
 
 ## Completed Since Previous Checkpoint
 
-- Package-wide zero-finding Router compliance test
-- Descriptor validation on every V2 fixture job
-- Exact Node 24 TypeScript plus 29 files/177 tests
-- 102/102 valid UTF-8 byte-identical Biome stdin checks
-- Zero audit vulnerabilities, strict OpenSpec/diff clean, and no Worker/temp residue
+- 7/7 T109 tasks
+- 6/6 automated acceptance criteria
+- Local pi-sessions implementation/docs commit 82a7af7
+- Local Router global-ledger commit 5d21a9d
+- Developer review packet with T113 rollback/activation boundary
 
 ## Relevant Files
 
-- `test/supervisor-compliance.test.ts`
-- `test/helpers/agent-router-v2.ts`
-- `vitest.config.ts`
-- `package.json`
+- `docs/review-packet.md`
+- `docs/agent-router.md`
 - `openspec/changes/migrate-pi-sessions-to-supervisor-v2/verification.md`
+- `openspec/changes/migrate-pi-sessions-to-supervisor-v2/tasks.md`
 
 ## Recent Decisions / Discoveries
 
-- Native Biome/Lens and part of LSP remain affected by the known transparent source-protection UTF-8 read failure; Node TypeScript plus byte-identical stdin verification are clean.
-- Automated verification is not human acceptance; active audit/attestation/cutover remains T113.
+- Router ledger commit 5d21a9d marks T109 complete and T110 pending in the sibling repository.
+- Automated verification is not human acceptance.
+- T109 changed no active settings, Router config, attestations, installed npm files, remotes, or main branches.
+- T110 remains pending in the global Supervisor ledger.
