@@ -1,14 +1,19 @@
-import {
-  type AgentRouterServiceEventBus,
-  type AgentRouterServiceV1,
-  OutputContractRegistry,
-  type PiSdkExecutionPayload,
-  redactText,
-  renderRouteAudit,
-  requireConfiguredAgentRouterService,
-  type TaskContract,
+import type {
+  AgentJobEventV2,
+  AgentRouterServiceEventBus,
+  AgentRouterServiceV2,
+  AgentWorkerExecution,
+  TaskContract,
 } from "pi-agent-router";
-import { getDefaultSessionAskRunsDir } from "../shared/settings.ts";
+import { renderRouteAudit } from "pi-agent-router";
+import {
+  createAgentRouterServiceV2Resolver,
+  createBoundedJobSignal,
+  createSessionOwnerId,
+  createSupervisedJobDescriptor,
+  runSupervisedJob,
+  toCompatibleRouteAudit,
+} from "../shared/agent-router-v2.ts";
 import {
   buildNavigationPrompt,
   createSessionAskAttempt,
@@ -23,55 +28,19 @@ import {
 import type { SessionAskRunner, SessionAskRunRequest } from "./runner.ts";
 
 const SESSION_ASK_OUTPUT_CONTRACT = "session-ask-result.v1";
+const SESSION_ASK_FEATURE = "session-ask";
 
-export type SessionAskRouterService = Pick<AgentRouterServiceV1, "execute">;
+export type SessionAskRouterService = AgentRouterServiceV2;
 
 export interface RoutedSessionAskDependencies {
-  events?: AgentRouterServiceEventBus;
-  service?: SessionAskRouterService;
-  discoverService?: (
-    events: AgentRouterServiceEventBus,
-    signal?: AbortSignal | undefined,
-  ) => Promise<SessionAskRouterService>;
-}
-
-function isRelevantFile(value: unknown): value is { path: string; reason: string } {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as { path?: unknown; reason?: unknown };
-  return typeof candidate.path === "string" && typeof candidate.reason === "string";
-}
-
-function validateSessionAskResult(value: unknown) {
-  if (!value || typeof value !== "object") {
-    return { ok: false, message: "Session ask result must be an object." };
-  }
-  const candidate = value as {
-    answer?: unknown;
-    relevantFiles?: unknown;
-    debugSessionPath?: unknown;
-  };
-  if (typeof candidate.answer !== "string" || !candidate.answer.trim()) {
-    return { ok: false, message: "Session ask result requires a non-empty answer." };
-  }
-  if (!Array.isArray(candidate.relevantFiles) || !candidate.relevantFiles.every(isRelevantFile)) {
-    return {
-      ok: false,
-      message: "Session ask relevantFiles must be an array of path/reason rows.",
-    };
-  }
-  if (candidate.debugSessionPath !== undefined && typeof candidate.debugSessionPath !== "string") {
-    return { ok: false, message: "Session ask debugSessionPath must be a string when present." };
-  }
-  return { ok: true, value: value as SessionAskAgentResult };
-}
-
-function sessionAskOutputContracts(): OutputContractRegistry {
-  const contracts = new OutputContractRegistry();
-  contracts.register<SessionAskAgentResult>({
-    name: SESSION_ASK_OUTPUT_CONTRACT,
-    validate: validateSessionAskResult,
-  });
-  return contracts;
+  events?: AgentRouterServiceEventBus | undefined;
+  service?: SessionAskRouterService | undefined;
+  discoverService?:
+    | ((
+        events: AgentRouterServiceEventBus,
+        signal?: AbortSignal | undefined,
+      ) => Promise<SessionAskRouterService>)
+    | undefined;
 }
 
 export function buildSessionAskTaskContract(
@@ -90,9 +59,9 @@ export function buildSessionAskTaskContract(
   );
   return {
     contractVersion: 1,
-    taskId: `session-ask:${params.target.sessionId}`,
+    taskId: createSessionOwnerId("session-ask-task", params.target.sessionId),
     taskKind: "session-analysis",
-    goalSummary: `Answer a focused question about prior session evidence: ${redactText(params.question, 1_000)}`,
+    goalSummary: "Analyze private prior-session evidence and return a focused structured answer.",
     requirements: {
       requiredCapabilities: ["analysis", "retrieval", "structured-output"],
       preferredCapabilities: ["long-context"],
@@ -119,88 +88,88 @@ export function buildSessionAskTaskContract(
   };
 }
 
-function createExecutionPayload(
-  params: SessionAskRunRequest,
-  navigationData: SessionNavigationData,
-): PiSdkExecutionPayload<SessionAskAgentResult> {
-  const attempt = createSessionAskAttempt({
-    navigationData,
-    target: params.target,
-    question: params.question,
-    indexPath: params.indexPath,
-  });
-  let debugSessionPath: string | undefined;
-  const persistRuns = params.askSettings?.persistRuns ?? false;
-  return {
-    cwd: attempt.cwd,
-    prompt: attempt.prompt,
-    tools: attempt.tools,
-    customTools: attempt.customTools,
-    appendSystemPrompt: attempt.systemPrompt,
-    ...(persistRuns
-      ? {
-          persistSessionDirectory: getDefaultSessionAskRunsDir(),
-          onSessionCreated: (path: string | undefined) => {
-            debugSessionPath = path;
-          },
-        }
-      : {}),
-    captureResult: () => attempt.captureResult(debugSessionPath),
-  };
+function progressMessage(event: AgentJobEventV2): string | undefined {
+  if (event.type !== "job.state") return undefined;
+  switch (event.state) {
+    case "queued":
+    case "routing":
+      return "Selecting a configured Agent route…";
+    case "starting":
+    case "running":
+      return "Supervised Agent is reading session evidence…";
+    case "cancelling":
+      return "Cancelling supervised session analysis…";
+    case "disposing":
+    case "deleting":
+      return "Cleaning up supervised session analysis…";
+    default:
+      return undefined;
+  }
 }
 
 export function createRoutedSessionAskRunner(
   dependencies: RoutedSessionAskDependencies = {},
 ): SessionAskRunner {
-  let discoveredService: SessionAskRouterService | undefined = dependencies.service;
-  const resolveService = async (signal: AbortSignal | undefined) => {
-    if (discoveredService) return discoveredService;
-    if (!dependencies.events) {
-      throw new Error(
-        "Agent Router service is not available. Install/enable pi-agent-router and restart Pi.",
-      );
-    }
-    const discover =
-      dependencies.discoverService ??
-      ((events: AgentRouterServiceEventBus, discoverySignal?: AbortSignal) =>
-        requireConfiguredAgentRouterService(events, {
-          ...(discoverySignal ? { signal: discoverySignal } : {}),
-        }));
-    const service = await discover(dependencies.events, signal);
-    discoveredService = service;
-    return service;
-  };
+  const resolveService = createAgentRouterServiceV2Resolver(dependencies);
   return async (params) => {
     const navigationData = loadSessionNavigationData(params.target.sessionPath);
     const task = buildSessionAskTaskContract(params, navigationData);
-    params.onProgress?.("Discovering the configured Agent Router service…");
-    const service = await resolveService(params.signal);
-    params.onProgress?.("Selecting a configured Agent route…");
-    let announcedExecution = false;
-    const result = await service.execute<
-      SessionAskAgentResult,
-      PiSdkExecutionPayload<SessionAskAgentResult>
-    >({
-      modelRegistry: params.ctx.modelRegistry,
-      cwd: navigationData.header.cwd,
-      execution: {
-        task,
-        outputContracts: sessionAskOutputContracts(),
-        createPayload: () => createExecutionPayload(params, navigationData),
-        ...(params.signal ? { signal: params.signal } : {}),
-        onProgress: () => {
-          if (announcedExecution) return;
-          announcedExecution = true;
-          params.onProgress?.("Routed Agent is reading session evidence…");
-        },
-      },
+    const attempt = createSessionAskAttempt({
+      navigationData,
+      target: params.target,
+      question: params.question,
+      indexPath: params.indexPath,
     });
-    if (!result.outcome.success || !result.outcome.result) {
-      throw new Error(
-        `session_ask routed execution failed (${result.outcome.terminalFailure ?? "unknown"}). Run /agent-router doctor for configured target diagnostics.`,
-      );
+    const bounded = createBoundedJobSignal(task.budget.overallTimeoutMs, params.signal);
+    try {
+      params.onProgress?.("Discovering the configured Agent Router Service V2…");
+      const service = await resolveService(bounded.signal);
+      const descriptor = createSupervisedJobDescriptor({
+        feature: SESSION_ASK_FEATURE,
+        jobClass: "full-agent",
+        priority: "interactive",
+        sessionId: params.target.sessionId,
+        task,
+        capabilityNames: attempt.capabilities.map((capability) => capability.toolName),
+        timeoutMs: task.budget.overallTimeoutMs,
+      });
+      const announced = new Set<string>();
+      const supervised = await runSupervisedJob<string, AgentWorkerExecution>({
+        service,
+        request: {
+          modelRegistry: params.ctx.modelRegistry,
+          cwd: attempt.cwd,
+          job: {
+            descriptor,
+            execution: {
+              payload: {
+                kind: "agent",
+                prompt: attempt.prompt,
+                appendSystemPrompt: attempt.systemPrompt,
+              },
+              capabilities: attempt.capabilities,
+            },
+            signal: bounded.signal,
+          },
+        },
+        onEvent: (event) => {
+          const message = progressMessage(event);
+          if (!message || announced.has(message)) return;
+          announced.add(message);
+          params.onProgress?.(message);
+        },
+      });
+      const captured = attempt.captureResult();
+      if (!captured?.answer.trim()) {
+        throw new Error(
+          "session_ask supervised execution did not call provide_results with a valid answer.",
+        );
+      }
+      const routeAudit = toCompatibleRouteAudit(task, supervised.result, supervised.audit);
+      params.onProgress?.(renderRouteAudit(routeAudit));
+      return { ...captured, routeAudit } satisfies SessionAskAgentResult;
+    } finally {
+      bounded.dispose();
     }
-    params.onProgress?.(renderRouteAudit(result.audit));
-    return { ...result.outcome.result, routeAudit: result.audit };
   };
 }

@@ -2,10 +2,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, it, vi } from "vitest";
-import sessionAskExtension, {
-  createLegacySessionAskExtension,
-  createSessionAskExtension,
-} from "../extensions/session-ask.ts";
+import sessionAskExtension, { createSessionAskExtension } from "../extensions/session-ask.ts";
 import {
   initializeSchema,
   insertSession,
@@ -14,31 +11,22 @@ import {
 } from "../extensions/shared/session-index/index.ts";
 import { createTestFilesystem } from "./test-helpers.ts";
 
-const { createRoutedSessionAskRunnerMock, routedRunnerMock, runSessionAskAgentMock } = vi.hoisted(
-  () => {
-    const routedRunnerMock = vi.fn();
-    return {
-      createRoutedSessionAskRunnerMock: vi.fn(() => routedRunnerMock),
-      routedRunnerMock,
-      runSessionAskAgentMock: vi.fn(),
-    };
-  },
-);
-
-vi.mock("../extensions/session-ask/agent.ts", () => ({
-  runSessionAskAgent: runSessionAskAgentMock,
-}));
+const { createRoutedSessionAskRunnerMock, routedRunnerMock } = vi.hoisted(() => {
+  const routedRunnerMock = vi.fn();
+  return {
+    createRoutedSessionAskRunnerMock: vi.fn(() => routedRunnerMock),
+    routedRunnerMock,
+  };
+});
 
 vi.mock("../extensions/session-ask/routed-agent.ts", () => ({
   createRoutedSessionAskRunner: createRoutedSessionAskRunnerMock,
 }));
 
-const legacySessionAskExtension = createLegacySessionAskExtension();
 const testFs = createTestFilesystem("pi-sessions-ask-");
 const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
 
 afterEach(() => {
-  runSessionAskAgentMock.mockReset();
   routedRunnerMock.mockReset();
   createRoutedSessionAskRunnerMock.mockClear();
   if (originalAgentDir === undefined) {
@@ -49,22 +37,19 @@ afterEach(() => {
   testFs.cleanup();
 });
 
-it("uses routed execution by default while retaining injected and explicit legacy rollback seams", () => {
+it("uses Service V2 routed execution by default while retaining the injected runner seam", () => {
   const injectedRunner = vi.fn();
   const events = { emit: vi.fn(), on: vi.fn() };
   const injectedTool = registerSessionAskTool(
     createSessionAskExtension({ runner: injectedRunner }),
   );
   const defaultTool = registerSessionAskTool(sessionAskExtension, events);
-  const legacyTool = registerSessionAskTool(legacySessionAskExtension);
 
   expect(injectedTool.name).toBe("session_ask");
   expect(defaultTool.name).toBe("session_ask");
-  expect(legacyTool.name).toBe("session_ask");
   expect(createRoutedSessionAskRunnerMock).toHaveBeenCalledWith({ events });
   expect(injectedRunner).not.toHaveBeenCalled();
   expect(routedRunnerMock).not.toHaveBeenCalled();
-  expect(runSessionAskAgentMock).not.toHaveBeenCalled();
 });
 
 it("requires a non-empty question", async () => {
@@ -168,7 +153,7 @@ it("resolves an exact session id through the index", async () => {
   );
   db.close();
 
-  runSessionAskAgentMock.mockResolvedValue({
+  routedRunnerMock.mockResolvedValue({
     answer: "Resolved by exact id.",
     relevantFiles: [],
   });
@@ -244,7 +229,7 @@ it("includes session metadata and question in updates and final output", async (
   );
   db.close();
 
-  runSessionAskAgentMock.mockResolvedValue({
+  routedRunnerMock.mockResolvedValue({
     answer: "Decisions were made carefully.",
     relevantFiles: [],
     routeAudit: {
@@ -328,7 +313,7 @@ it("includes session metadata and question in updates and final output", async (
 });
 
 function registerSessionAskTool(
-  extension: (pi: ExtensionAPI) => void = legacySessionAskExtension,
+  extension: (pi: ExtensionAPI) => void = sessionAskExtension,
   events = { emit: vi.fn(), on: vi.fn() },
 ) {
   let registeredTool: ToolDefinition | undefined;

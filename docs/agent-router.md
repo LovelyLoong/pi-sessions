@@ -1,164 +1,186 @@
 <!-- markdownlint-disable MD013 -->
 
-# Routed `session_ask`: Install, Activate, Maintain, and Roll Back
+# Global Supervisor Service V2: Install, Operate, and Roll Back
 
 ## Status and baseline
 
-This repository is a local maintained fork of published `pi-sessions@0.8.0`:
+This maintained fork is derived from published `pi-sessions@0.8.0` and the official `v0.8.0` source at `ebf9bf7aa06e7210f145eb53e29a33ad50f0d0be`. The fork keeps the official session/index/navigation/UI ownership and depends on sibling `pi-agent-router`.
 
-- upstream annotated tag object: `66ee8ba6ee19592aaf742927a2eadc69109077b8`;
-- peeled source commit: `ebf9bf7aa06e7210f145eb53e29a33ad50f0d0be`;
-- tagged `extensions/` tree: byte-identical to installed npm `pi-sessions@0.8.0` before integration;
-- root package/lock version: normalized from stale upstream `0.6.0` metadata to published `0.8.0`;
-- public fork: `https://github.com/LovelyLoong/pi-sessions`;
-- official upstream: `https://github.com/thurstonsand/pi-sessions`;
-- verified runtime: Windows, Node.js 24, Pi 0.80.6.
+Global Supervisor task T109 migrates all Pi-model work owned by this package to Router Service V2:
 
-The fork depends on sibling `pi-agent-router`, published at `https://github.com/LovelyLoong/pi-agent-router`. Both repositories are Git-distributed packages; this fork is marked private in npm metadata and is not the official npm package. Exact provenance and the official-update procedure are in [`../UPSTREAM.md`](../UPSTREAM.md). Real explicit Router setup and filtered local-package activation have been verified.
+| Workload | V2 job class | Private package-owned data/capabilities |
+| --- | --- | --- |
+| `session_ask` | `full-agent` | question, navigation, session JSONL/index closures, read-only workspace tools, `session_search`, `session_read`, `provide_results` |
+| handoff extraction | `full-agent` | serialized conversation/goal, read-only workspace tools, `create_handoff_context`, draft assembly |
+| manual/periodic/bulk auto-title | `completion` | conversation/title prompt, normalization, title state and application |
 
-## What changes
+The implementation baseline is Windows, Node `v24.14.1`, Pi `0.80.6`, and Router continuation commit `0cf50a4e2e2077b4abedc76966b3f0b72019e359`.
 
-Only `session_ask` child execution policy changes:
+T109 is source-verified locally. It does **not** activate or attest the real package set. Settings backup, active-package audit, compliance attestation, and cutover remain global Supervisor task T113.
 
-- the default runner constructs a minimized sensitive `TaskContractV1`;
-- Router receives the question summary and aggregate counts/size/budgets, never raw JSONL entries, navigation bodies, project instructions, full execution prompt, or tool closures;
-- exact configured executor/model/thinking targets replace foreground `ctx.model` and thinking inheritance;
-- each candidate attempt receives fresh result capture, custom tools, and Pi session;
-- cancellation, attempt deadlines, overall deadline, and attempt cap are linked;
-- only safe technical/read-only output-contract failures may advance;
-- answer, relevant files, debug session path, target resolution, navigation, search/read, and `provide_results` semantics remain compatible;
-- compact output adds selected route/fallback; expanded output adds candidate/attempt details.
+## Ownership boundary
 
-`createLegacySessionAskExtension()` retains the pre-Router runner for explicit rollback/testing. It is never an implicit fallback.
+`pi-agent-router` owns:
+
+- configured Service V2 discovery and fail-closed admission;
+- target/model/thinking selection;
+- global quotas, queueing, dependencies, deadlines, and owners;
+- fresh child-process execution;
+- cancellation escalation and confirmed process exit;
+- cleanup before terminal result publication;
+- redacted lifecycle, inspection, audit, Doctor, drain, and janitor surfaces.
+
+`pi-sessions` owns:
+
+- session files, index handles, navigation and lineage;
+- full prompts and conversation/title bodies;
+- read-only workspace and session-domain capability closures;
+- structured result capture and validation;
+- handoff draft assembly, title state, output rendering, and UI behavior.
+
+Public task/descriptor/audit metadata contains generic goals and aggregate counts/bytes/tokens, not questions, titles, conversation bodies, tool arguments/results, project instructions, or filesystem paths. Owner and task identifiers hash the Pi session ID.
+
+## Execution guarantees
+
+Every migrated job has:
+
+- contract version 2 and an opaque unique job ID;
+- an explicit hashed session owner with bound policy;
+- a caller/session signal and finite deadline;
+- process isolation and ephemeral retention;
+- an exact capability-name manifest;
+- no undeclared dependency;
+- output acceptance only after `status: succeeded` and `cleanupComplete: true`.
+
+Ask and handoff additionally require valid parent-side structured capability capture. Worker prose is never substituted for `provide_results` or `create_handoff_context`.
+
+There is no executable direct-Agent, direct-completion, Service V1, or local Router runtime fallback. Rollback is package/Git/settings rollback, not an admitted bypass.
+
+## Target settings compatibility
+
+Router V2 configuration is the sole target authority.
+
+- `sessions.ask.model` and `sessions.ask.thinkingLevel` remain readable for settings compatibility but do not select the ask Worker.
+- `sessions.autoTitle.model` remains readable and may still appear in legacy UI/state, but it does not select completion targets.
+- foreground `ctx.model` and foreground thinking do not select ask, extraction, or title Workers.
+- `sessions.autoTitle.timeoutSecs` still bounds title work; ask/handoff use their declared task/deadline budgets.
 
 ## Prerequisites
 
-1. Clone the public repositories as siblings:
-
-   ```powershell
-   mkdir pi-packages
-   cd pi-packages
-   git clone https://github.com/LovelyLoong/pi-agent-router.git
-   git clone https://github.com/LovelyLoong/pi-sessions.git
-   ```
-
-2. In each repository:
-
-   ```powershell
-   npm ci
-   npm run check
-   npm audit --audit-level=high
-   ```
-
-3. Do not modify `C:\Users\GF\.pi\agent\npm\node_modules\pi-sessions` in place.
-4. Back up `~/.pi/agent/settings.json` before activation.
-5. Do not load npm and local `pi-sessions` simultaneously; they have different package identities and would register duplicate tools/hooks.
-
-## Generate and review Router configuration
-
-Before changing package settings, load only Router temporarily:
+Clone Router and this fork as siblings:
 
 ```powershell
-pi --no-extensions -e C:\path\to\pi-packages\pi-agent-router
+mkdir pi-packages
+cd pi-packages
+git clone https://github.com/LovelyLoong/pi-agent-router.git
+git clone https://github.com/LovelyLoong/pi-sessions.git
+
+cd pi-agent-router
+npm ci
+npm run check
+npm audit --audit-level=high
+
+cd ..\pi-sessions
+npm ci
+npm run check
+npm audit --audit-level=high
 ```
 
-Then run:
+Use Node `>=24 <26`. Never patch installed npm package files or load local and npm `pi-sessions` copies together.
 
-```text
-/agent-router setup
-/agent-router status
-/agent-router doctor
-```
+## Router V2 preparation
 
-Review `~/.pi/agent/agent-router.json`. The starter chain is mini/low then luna/low for routing and mini → luna → terra → sol for candidate static priority. It admits `medium|high` or `high|xhigh`, not `max`.
+Before any future cutover:
 
-Static Doctor sends no model requests. `/agent-router doctor active` is optional, explicit, bounded, and may incur provider usage.
+1. Back up `~/.pi/agent/settings.json` and Router configuration.
+2. Load the reviewed Router source in a disposable environment.
+3. Run static operations only:
 
-If configuration is missing or no approved target is available, routed `session_ask` fails with setup/Doctor guidance. It never inherits the foreground model.
+   ```text
+   /agent-router status
+   /agent-router doctor
+   ```
 
-## Activation (requires separate authorization)
+4. If configuration is V1, use the reviewed migration command:
 
-Activation has been verified with the npm entry replaced—not duplicated—by the two sibling paths. On a new computer, preserve the desired resource filter and merge a representative package section like this into existing settings:
+   ```text
+   /agent-router migrate-v2
+   ```
+
+5. Review candidates, Supervisor quotas/deadlines/cleanup policy, and compliance status.
+6. Do not use active Doctor or paid model probes without separate authorization.
+
+Missing, ambiguous, unconfigured, migration-required, compliance-degraded, or drained Service V2 state fails all three managed workloads closed while Router status/Doctor remains available.
+
+## Controlled activation is T113
+
+Do not treat this example as authorization to mutate live settings. T113 must resolve the effective package/filter set with Pi's package manager, scan it, create exact-source attestations, and make an atomic backed-up change.
+
+A future reviewed local package filter must include every desired extension. For all three migrated workloads, the relevant entries are:
 
 ```json
 {
-  "packages": [
-    "C:\\path\\to\\pi-packages\\pi-agent-router",
-    {
-      "source": "C:\\path\\to\\pi-packages\\pi-sessions",
-      "extensions": [
-        "extensions/session-ask.ts",
-        "extensions/session-hooks.ts",
-        "extensions/session-index.ts",
-        "extensions/session-search.ts"
-      ]
-    }
+  "source": "C:\\path\\to\\pi-packages\\pi-sessions",
+  "extensions": [
+    "extensions/session-ask.ts",
+    "extensions/session-auto-title.ts",
+    "extensions/session-handoff.ts",
+    "extensions/session-hooks.ts",
+    "extensions/session-index.ts",
+    "extensions/session-messaging.ts",
+    "extensions/session-search.ts"
   ]
 }
 ```
 
-Merge those entries into the existing package list; do not replace unrelated packages. Remove or disable the existing `npm:pi-sessions@0.8.0` entry in the same edit. Restart Pi so only one copy registers.
+The same settings transaction must select one Router source, remove rather than duplicate the npm `pi-sessions` source, preserve unrelated settings/filters, and retain a timestamped last-compliant backup.
 
-The existing `sessions.ask.model` and `sessions.ask.thinkingLevel` settings are legacy-runner inputs. Routed execution ignores them as target authority. They may remain for rollback; they do not admit Router candidates.
+## Operational checks after an authorized cutover
 
-## Activation checks
+1. `pi list` resolves the attested local Router and fork sources only once.
+2. `/agent-router status` reports Service V2 configured and accepting.
+3. `/agent-router doctor` reports compliant lifecycle/cleanup state.
+4. `/session-index` opens existing data without migration.
+5. A focused `session_ask` returns compatible answer/relevant-file rendering and a redacted Supervisor route line.
+6. `/handoff` produces the same reviewable draft through structured supervised extraction.
+7. Manual and automatic titles normalize/apply exactly once through completion jobs.
+8. Cancelling each workload leaves no owned Worker or attempt root.
+9. No prompt/session body appears in jobs, audit, status, or Doctor output.
 
-1. `pi list` shows both local paths and no active npm `pi-sessions` duplicate.
-2. `/agent-router status` reports the expected config and candidates.
-3. Static `/agent-router doctor` has no configuration/schema errors.
-4. `/session-index` opens the existing index; no rebuild or data migration is required.
-5. Start a foreground `sol@max` session and ask a focused question through `session_ask`.
-6. Confirm:
-   - the answer/relevant-file shape is unchanged;
-   - the child uses an admitted configured target/thinking level, not `max`;
-   - compact route output shows decision source, target, elapsed time, health, and fallback count;
-   - expanded output shows ranked candidates and attempt/failure details;
-   - cancellation stops without a second attempt.
+These are future operational/human checks; T109 automated tests are not human acceptance.
+
+## Failure behavior
+
+- Ask surfaces Router remediation or supervised terminal failure; caller cancellation remains `Session ask was cancelled.` at the tool boundary.
+- Handoff returns cancellation without applying a draft, and malformed/missing structured capture fails explicitly.
+- Auto-title retains its command/background failure channels, empty-title rejection, timeout text, state tracking, and session-epoch protection.
+- Incomplete cleanup is rejected even if Worker output exists.
+- No feature retries through direct dispatch or a foreground model.
 
 ## Rollback
 
-Rollback changes package selection only:
+T113 must record the exact rollback transaction. Conceptually:
 
-1. Restore the backed-up settings or remove the two local package entries.
-2. Restore the pinned filtered npm entry:
+1. Restore the timestamped last-compliant settings backup.
+2. Restore its matching Router config/attestation set.
+3. Restart Pi; do not hot-load both package copies.
+4. Verify package resolution, `/session-index`, and affected feature registration.
 
-   ```json
-   {
-     "source": "npm:pi-sessions@0.8.0",
-     "extensions": [
-       "extensions/session-ask.ts",
-       "extensions/session-hooks.ts",
-       "extensions/session-index.ts",
-       "extensions/session-search.ts"
-     ]
-   }
-   ```
-
-3. Restart Pi and run `/session-index` plus a focused npm `session_ask` check.
-4. Keep the temporary `sessions.ask.thinkingLevel: "high"` mitigation if the legacy runner should avoid foreground `max`.
-5. Optionally retain `agent-router.json` for diagnosis. `agent-router-health.json` is disposable cache data.
-
-No session transcript, index, title, lineage, or handoff data migration is required. Installed npm package files remain untouched throughout.
-
-## Maintenance and upstream updates
-
-The maintained clone uses personal `origin` and official `upstream` remotes. Follow [`../UPSTREAM.md`](../UPSTREAM.md) for every official release: fetch tags, record the selected source/npm baseline, compare the routed customization surface, integrate official changes on a dedicated branch, resolve routed files semantically, and run both full checks plus clean sibling-clone/disposable Pi verification before activation.
-
-The fork deliberately has no npm release workflow and `package.json` is private, preventing accidental publication under the official package name. The repository-local `upstream-sync` skill records the same safety boundary for maintenance Agents.
-
-For Router updates, review config schema/hash changes before replacing the package. A config hash change intentionally invalidates cached health but must never auto-admit new models.
+The source-level rollback before T113 is checking out the prior reviewed package commit/branch. There is no transcript, index, lineage, handoff, or title-state data migration.
 
 ## Verification evidence
 
-At review time:
+T109 local automated evidence:
 
-- `pi-sessions`: 27 test files, 163 tests;
-- `pi-agent-router`: 9 test files, 56 tests;
-- both npm audits: zero vulnerabilities;
-- actual cross-package fallback: mini deadline timeout → fresh luna structured success;
-- disposable local-package install and offline Pi RPC: no extension errors;
-- disposable setup and static Doctor: pass without active probes;
-- real Router config and filtered local-package activation: verified with a timestamped settings rollback backup;
-- fresh public sibling clones: required to pass install/check/disposable Pi verification before publication is considered complete.
+- package-wide Router compliance scanner: zero direct Agent/completion findings;
+- shared/ask/handoff/title focused gate: 5 files / 31 tests;
+- exact Node `v24.14.1` package gate: 29 files / 177 tests;
+- TypeScript: clean;
+- protected-source Biome stdin verification: 102/102 managed files valid UTF-8 and byte-identical;
+- `npm audit --audit-level=high`: 0 vulnerabilities;
+- strict OpenSpec and `git diff --check`: clean;
+- no `agent-worker.mjs` process or Router attempt/quarantine root after verification.
 
-See [the integration review packet](review-packet.md). The Router operations guide is at `../../pi-agent-router/docs/operations.md`.
+Native Biome/Lens and part of LSP cannot decode transparently protected files on this Windows host. Node TypeScript and Node-fed byte-identical Biome checks provide the trusted source evidence; the environmental diagnostic is not represented as a product failure or human acceptance.
+
+See [the T109 review packet](review-packet.md) and the durable Change at [`../openspec/changes/migrate-pi-sessions-to-supervisor-v2/`](../openspec/changes/migrate-pi-sessions-to-supervisor-v2/).

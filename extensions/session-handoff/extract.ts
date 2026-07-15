@@ -1,8 +1,6 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type {
-  Api,
   AssistantMessage,
-  Model,
   TextContent,
   ThinkingContent,
   ToolCall,
@@ -11,19 +9,28 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
   buildSessionContext,
   convertToLlm,
-  createAgentSession,
-  DefaultResourceLoader,
   defineTool,
-  getAgentDir,
-  SessionManager,
   serializeConversation,
 } from "@earendil-works/pi-coding-agent";
+import type { AgentWorkerExecution, TaskContract } from "pi-agent-router";
 import { type Static, Type } from "typebox";
+import {
+  type AgentRouterServiceV2Resolver,
+  createAgentRouterServiceV2Resolver,
+  createBoundedJobSignal,
+  createReadOnlyJobCapabilities,
+  createSessionOwnerId,
+  createSupervisedJobDescriptor,
+  runSupervisedJob,
+  toAgentJobCapability,
+} from "../shared/agent-router-v2.ts";
 import { parseTypeBoxValue } from "../shared/typebox.ts";
 
 const MAX_RELEVANT_FILES = 12;
 const MAX_OPEN_QUESTIONS = 8;
 const MAX_HANDOFF_TITLE_LENGTH = 64;
+const HANDOFF_EXTRACTION_TIMEOUT_MS = 120_000;
+const HANDOFF_CAPABILITY_NAMES = ["read", "grep", "find", "ls", "create_handoff_context"];
 
 const HANDOFF_SYSTEM_PROMPT = `You extract context for a deliberate session handoff.
 
@@ -83,17 +90,18 @@ export interface HandoffDraftResult {
   sessionPath?: string | undefined;
 }
 
+export interface HandoffSupervisorDependencies {
+  resolveService?: AgentRouterServiceV2Resolver | undefined;
+}
+
 export async function generateHandoffDraft(
   ctx: ExtensionContext,
   goal: string,
   thinkingLevel: ThinkingLevel | undefined,
   signal?: AbortSignal,
   requestResponse = false,
+  dependencies: HandoffSupervisorDependencies = {},
 ): Promise<HandoffDraftResult | undefined> {
-  if (!ctx.model) {
-    throw new Error("No model is available for handoff.");
-  }
-
   return generateHandoffDraftFromSessionManager(
     ctx,
     ctx.sessionManager,
@@ -101,6 +109,7 @@ export async function generateHandoffDraft(
     thinkingLevel,
     signal,
     requestResponse,
+    dependencies,
   );
 }
 
@@ -111,12 +120,8 @@ export async function generateHandoffDraftFromSessionManager(
   thinkingLevel: ThinkingLevel | undefined,
   signal?: AbortSignal,
   requestResponse = false,
+  dependencies: HandoffSupervisorDependencies = {},
 ): Promise<HandoffDraftResult | undefined> {
-  if (!ctx.model) {
-    throw new Error("No model is available for handoff.");
-  }
-
-  const model = ctx.model;
   const sessionContext = buildSessionContext(
     sourceSessionManager.getEntries(),
     sourceSessionManager.getLeafId(),
@@ -126,21 +131,21 @@ export async function generateHandoffDraftFromSessionManager(
   }
 
   const conversationText = serializeConversation(convertToLlm(sessionContext.messages));
+  const sessionId = sourceSessionManager.getSessionId();
   const handoffContext = await runHandoffExtractionAgent(
     ctx,
-    model,
+    sessionId,
     conversationText,
     goal,
     thinkingLevel,
     signal,
+    dependencies,
   );
   if (!handoffContext) {
     return undefined;
   }
 
-  const sessionId = sourceSessionManager.getSessionId();
   const sessionPath = sourceSessionManager.getSessionFile();
-
   return {
     draft: assembleHandoffDraft(sessionId, sessionPath, handoffContext, goal, requestResponse),
     context: handoffContext,
@@ -161,13 +166,47 @@ export function buildExtractionPrompt(conversationText: string, goal: string): s
   ].join("\n");
 }
 
+export function buildHandoffTaskContract(
+  sessionId: string,
+  conversationText: string,
+): TaskContract {
+  const bytes = Buffer.byteLength(conversationText, "utf8");
+  const estimatedTokens = Math.ceil(bytes / 4);
+  return {
+    contractVersion: 1,
+    taskId: createSessionOwnerId("handoff-task", sessionId),
+    taskKind: "session-handoff-extraction",
+    goalSummary: "Extract a structured handoff from private current-session evidence.",
+    requirements: {
+      requiredCapabilities: ["analysis", "retrieval", "structured-output"],
+      preferredCapabilities: [],
+      allowedTools: [...HANDOFF_CAPABILITY_NAMES],
+      inputModalities: ["text"],
+      minimumContextWindow: Math.max(32_000, estimatedTokens + 8_000),
+      requiresReasoning: true,
+      sideEffectClass: "read",
+      dataSensitivity: "sensitive",
+      output: { kind: "tool", contractName: "session-handoff-context.v1" },
+    },
+    context: { estimatedTokens, bytes, itemCount: 1 },
+    budget: {
+      routeTimeoutMs: 30_000,
+      attemptTimeoutMs: 90_000,
+      overallTimeoutMs: HANDOFF_EXTRACTION_TIMEOUT_MS,
+      maxAttempts: 1,
+    },
+    preferences: { quality: 75, cost: 60, latency: 65 },
+  };
+}
+
 async function runHandoffExtractionAgent(
   ctx: ExtensionContext,
-  model: Model<Api>,
+  sessionId: string,
   conversationText: string,
   goal: string,
-  thinkingLevel: ThinkingLevel | undefined,
-  signal?: AbortSignal,
+  _thinkingLevel: ThinkingLevel | undefined,
+  signal: AbortSignal | undefined,
+  dependencies: HandoffSupervisorDependencies,
 ): Promise<HandoffContext | undefined> {
   let capturedArguments: HandoffExtractionArgs | undefined;
   const createHandoffContextTool = defineTool({
@@ -184,58 +223,56 @@ async function runHandoffExtractionAgent(
       };
     },
   });
-
-  const resourceLoader = new DefaultResourceLoader({
-    cwd: ctx.cwd,
-    agentDir: getAgentDir(),
-    noExtensions: true,
-    noPromptTemplates: true,
-    noSkills: true,
-    appendSystemPromptOverride: (base) => [...base, HANDOFF_SYSTEM_PROMPT],
-  });
-  await resourceLoader.reload();
-
-  const { session } = await createAgentSession({
-    cwd: ctx.cwd,
-    model,
-    modelRegistry: ctx.modelRegistry,
-    ...(thinkingLevel ? { thinkingLevel } : {}),
-    tools: ["read", "grep", "find", "ls", "create_handoff_context"],
-    customTools: [createHandoffContextTool],
-    resourceLoader,
-    sessionManager: SessionManager.inMemory(ctx.cwd),
-  });
-
-  const abortHandler = (): void => {
-    void session.abort();
-  };
-
+  const capabilities = [
+    ...createReadOnlyJobCapabilities(ctx.cwd, "session-handoff"),
+    toAgentJobCapability(createHandoffContextTool, "session-handoff"),
+  ];
+  const task = buildHandoffTaskContract(sessionId, conversationText);
+  const bounded = createBoundedJobSignal(task.budget.overallTimeoutMs, signal);
+  const resolveService = dependencies.resolveService ?? createAgentRouterServiceV2Resolver({});
   try {
-    signal?.addEventListener("abort", abortHandler, { once: true });
-    if (signal?.aborted) {
-      await session.abort();
-      return undefined;
-    }
-
-    await session.prompt(buildExtractionPrompt(conversationText, goal));
+    const service = await resolveService(bounded.signal);
+    const descriptor = createSupervisedJobDescriptor({
+      feature: "session-handoff",
+      jobClass: "full-agent",
+      priority: "interactive",
+      sessionId,
+      task,
+      capabilityNames: capabilities.map((capability) => capability.toolName),
+      timeoutMs: task.budget.overallTimeoutMs,
+    });
+    await runSupervisedJob<string, AgentWorkerExecution>({
+      service,
+      request: {
+        modelRegistry: ctx.modelRegistry,
+        cwd: ctx.cwd,
+        job: {
+          descriptor,
+          execution: {
+            payload: {
+              kind: "agent",
+              prompt: buildExtractionPrompt(conversationText, goal),
+              appendSystemPrompt: HANDOFF_SYSTEM_PROMPT,
+            },
+            capabilities,
+          },
+          signal: bounded.signal,
+        },
+      },
+    });
+  } catch (error) {
+    if (signal?.aborted) return undefined;
+    throw error;
   } finally {
-    signal?.removeEventListener("abort", abortHandler);
-    session.dispose();
+    bounded.dispose();
   }
 
-  if (signal?.aborted) {
-    return undefined;
-  }
-
+  if (signal?.aborted) return undefined;
   if (!capturedArguments) {
     throw new Error("Handoff extraction did not return structured context.");
   }
-
   const extraction = extractHandoffContextFromArguments(capturedArguments, goal);
-  if (!extraction.context) {
-    throw new Error(extraction.error);
-  }
-
+  if (!extraction.context) throw new Error(extraction.error);
   return extraction.context;
 }
 

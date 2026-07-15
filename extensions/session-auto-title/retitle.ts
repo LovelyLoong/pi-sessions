@@ -11,6 +11,7 @@ import { buildAutoTitleContext } from "./context.ts";
 import type { AutoTitleTriggerPlan, SessionAutoTitleController } from "./controller.ts";
 import {
   type AutoTitleGenerationResult,
+  type AutoTitleSupervisorDependencies,
   createAutoTitleFailure,
   generateAutoTitle,
 } from "./generate.ts";
@@ -59,6 +60,7 @@ export async function runBulkRetitle(
   getSessionEpoch: () => number,
   systemPrompt: string,
   timeoutMs: number,
+  supervisor: AutoTitleSupervisorDependencies = {},
 ): Promise<BulkRetitleResult> {
   const result: BulkRetitleResult = {
     attempted: 0,
@@ -66,11 +68,6 @@ export async function runBulkRetitle(
     unchanged: 0,
     failed: 0,
   };
-
-  if (!model) {
-    result.failed = getEligibleSessions(scan.sessions, mode).length;
-    return result;
-  }
 
   const currentSessionFile = ctx.sessionManager.getSessionFile();
   const eligibleSessions = getEligibleSessions(scan.sessions, mode);
@@ -89,12 +86,20 @@ export async function runBulkRetitle(
         timeoutMs,
         getSessionEpoch,
         notifyOnSuccess: false,
+        supervisor,
       });
       result[didRetitle.ok ? "retitled" : "failed"] += 1;
       continue;
     }
 
-    const outcome = await retitleStoredSession(ctx, model, session.path, systemPrompt, timeoutMs);
+    const outcome = await retitleStoredSession(
+      ctx,
+      model,
+      session.path,
+      systemPrompt,
+      timeoutMs,
+      supervisor,
+    );
     result[outcome] += 1;
   }
 
@@ -171,6 +176,7 @@ export interface RetitlePlanOptions {
   existingPlan?: AutoTitleTriggerPlan;
   getSessionEpoch?: () => number;
   notifyOnSuccess?: boolean;
+  supervisor?: AutoTitleSupervisorDependencies;
 }
 
 export async function runRetitlePlan(
@@ -197,17 +203,6 @@ export async function runRetitlePlan(
     };
   }
 
-  if (!model) {
-    return {
-      ok: false,
-      failure: createAutoTitleFailure(
-        plan.reason,
-        model,
-        "No model available for auto-title generation.",
-      ),
-    };
-  }
-
   const currentEpoch = getSessionEpoch?.();
   const titleContext = buildAutoTitleContext(
     ctx.sessionManager.getEntries(),
@@ -224,6 +219,7 @@ export async function runRetitlePlan(
     plan.reason,
     systemPrompt,
     timeoutMs,
+    options.supervisor,
   );
   if (!generatedTitle.ok) {
     return generatedTitle;
@@ -267,10 +263,11 @@ export function persistAutoTitleState(
 
 async function retitleStoredSession(
   ctx: ExtensionContext,
-  model: Model<Api>,
+  model: Model<Api> | undefined,
   sessionPath: string,
   systemPrompt: string,
   timeoutMs: number,
+  supervisor: AutoTitleSupervisorDependencies,
 ): Promise<"retitled" | "unchanged" | "failed"> {
   const sessionManager = SessionManager.open(sessionPath);
   const currentTitle = sessionManager.getSessionName();
@@ -294,6 +291,7 @@ async function retitleStoredSession(
     plan.reason,
     systemPrompt,
     timeoutMs,
+    { ...supervisor, sessionId: sessionManager.getSessionId() },
   );
   if (!generatedTitle.ok) {
     return "failed";

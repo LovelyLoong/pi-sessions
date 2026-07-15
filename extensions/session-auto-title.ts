@@ -16,6 +16,7 @@ import {
   createSessionAutoTitleController,
   type SessionAutoTitleController,
 } from "./session-auto-title/controller.ts";
+import type { AutoTitleSupervisorDependencies } from "./session-auto-title/generate.ts";
 import { resolveAutoTitleModel } from "./session-auto-title/model.ts";
 import {
   buildRetitleScopeScan,
@@ -25,6 +26,7 @@ import {
   runRetitlePlan,
 } from "./session-auto-title/retitle.ts";
 import { showRetitleWizard } from "./session-auto-title/wizard.ts";
+import { createAgentRouterServiceV2Resolver } from "./shared/agent-router-v2.ts";
 import { isTuiMode } from "./shared/pi-mode.ts";
 import { loadSettings } from "./shared/settings.ts";
 
@@ -45,7 +47,9 @@ interface TitleRunState {
 export default function sessionAutoTitleExtension(pi: ExtensionAPI): void {
   const settings = loadSettings();
   const controller = createSessionAutoTitleController(settings.autoTitle);
+  const resolveService = createAgentRouterServiceV2Resolver({ events: pi.events });
   let sessionEpoch = 0;
+  let sessionAbortController = new AbortController();
   let titleWorkInFlight: Promise<void> | undefined;
   let resolvedModel: Model<Api> | undefined;
 
@@ -76,12 +80,19 @@ export default function sessionAutoTitleExtension(pi: ExtensionAPI): void {
           invocation,
           settings.autoTitle.prompt,
           settings.autoTitle.timeoutMs,
+          {
+            resolveService,
+            signal: sessionAbortController.signal,
+            priority: "interactive",
+          },
         );
       },
     ),
   });
 
   pi.on("session_start", async (_event: SessionStartEvent, ctx: ExtensionContext) => {
+    sessionAbortController.abort("session-changed");
+    sessionAbortController = new AbortController();
     sessionEpoch += 1;
     resolvedModel = resolveAutoTitleModel(ctx, settings.autoTitle.model)?.model;
     persistAutoTitleState(pi, controller.handleSessionStart(ctx));
@@ -106,6 +117,11 @@ export default function sessionAutoTitleExtension(pi: ExtensionAPI): void {
       notifyOnSuccess: false,
       systemPrompt: settings.autoTitle.prompt,
       timeoutMs: settings.autoTitle.timeoutMs,
+      supervisor: {
+        resolveService,
+        signal: sessionAbortController.signal,
+        priority: "background",
+      },
     })
       .then((outcome) => {
         if (outcome.ok) {
@@ -127,6 +143,7 @@ export default function sessionAutoTitleExtension(pi: ExtensionAPI): void {
   });
 
   pi.on("session_shutdown", async () => {
+    sessionAbortController.abort("session-shutdown");
     sessionEpoch += 1;
     controller.handleSessionShutdown();
     titleWorkInFlight = undefined;
@@ -142,6 +159,7 @@ async function handleTitleInvocation(
   invocation: RetitleCommandInvocation,
   systemPrompt: string,
   timeoutMs: number,
+  supervisor: AutoTitleSupervisorDependencies,
 ): Promise<RetitleCommandOutcome> {
   const retitleOpts = {
     pi,
@@ -152,6 +170,7 @@ async function handleTitleInvocation(
     systemPrompt,
     timeoutMs,
     getSessionEpoch: state.getSessionEpoch,
+    supervisor,
   };
 
   const retitleCurrentSession = async (): Promise<RetitleCommandOutcome> => {
@@ -177,6 +196,8 @@ async function handleTitleInvocation(
       state.getSessionEpoch,
       systemPrompt,
       timeoutMs,
+      undefined,
+      supervisor,
     );
   }
 
@@ -199,6 +220,7 @@ async function handleTitleInvocation(
           mode: invocation.mode ?? "backfill",
         },
       },
+      supervisor,
     );
   }
 
@@ -215,6 +237,7 @@ async function handleTitleInvocation(
       state.getSessionEpoch,
       systemPrompt,
       timeoutMs,
+      supervisor,
     );
     notifyBulkRetitleResult(ctx, scan, mode, result);
     return "success";

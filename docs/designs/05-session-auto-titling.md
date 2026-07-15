@@ -1,5 +1,7 @@
 # 05 — Session auto-titling plan
 
+> **Runtime update (2026-07-15):** This document preserves the original title-policy design. Global Supervisor T109 replaced direct auth/model completion with bounded Router Service V2 `completion` jobs for manual, periodic, and bulk retitles. Router configuration is now target authority; see [`../agent-router.md`](../agent-router.md).
+
 ## Context
 
 `pi-sessions` already owns session-oriented UX in this package:

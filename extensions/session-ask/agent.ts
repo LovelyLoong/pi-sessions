@@ -1,27 +1,17 @@
-import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import {
-  createAgentSession,
-  DefaultResourceLoader,
-  defineTool,
-  getAgentDir,
-  SessionManager,
-} from "@earendil-works/pi-coding-agent";
-import type { RouteAuditRecord } from "pi-agent-router";
+import { defineTool } from "@earendil-works/pi-coding-agent";
+import type { AgentJobCapability, RouteAuditRecord } from "pi-agent-router";
 import { type Static, Type } from "typebox";
-import { resolveConfiguredModel } from "../shared/model.ts";
+import { createReadOnlyJobCapabilities, toAgentJobCapability } from "../shared/agent-router-v2.ts";
 import {
   type SessionLineageRow,
   searchSessionChunks,
   withSessionIndex,
 } from "../shared/session-index/index.ts";
-import { type AskSettings, getDefaultSessionAskRunsDir } from "../shared/settings.ts";
 import {
   buildSessionMap,
   buildSessionMetadata,
   findBranchesForEntry,
   findSpanForEntry,
-  loadSessionNavigationData,
   readEntriesFromEntry,
   readProjectAgentsMd,
   type SessionNavigationData,
@@ -42,8 +32,6 @@ export const SESSION_ASK_AGENT_TOOLS = [
   SESSION_READ_TOOL_NAME,
   PROVIDE_RESULTS_TOOL_NAME,
 ];
-const MAX_SESSION_ASK_ATTEMPTS = 3;
-
 const SESSION_ASK_NAVIGATION_SYSTEM_PROMPT = `You are an evidence-first session analyst. Your job is to inspect one Pi session, gather the relevant context from its spans and entries, and answer the question below only after verifying the original evidence.
 
 Rules:
@@ -126,8 +114,7 @@ export interface SessionAskAttempt {
   cwd: string;
   prompt: string;
   systemPrompt: string;
-  tools: string[];
-  customTools: ToolDefinition[];
+  capabilities: AgentJobCapability[];
   captureResult(debugSessionPath?: string): SessionAskAgentResult | undefined;
 }
 
@@ -234,8 +221,12 @@ export function createSessionAskAttempt(params: {
     cwd: navigationData.header.cwd,
     prompt: buildNavigationPrompt(navigationData, params.question),
     systemPrompt: SESSION_ASK_NAVIGATION_SYSTEM_PROMPT,
-    tools: [...SESSION_ASK_AGENT_TOOLS],
-    customTools: [searchSessionTool, sessionReadTool, provideResultsTool],
+    capabilities: [
+      ...createReadOnlyJobCapabilities(navigationData.header.cwd, "session-ask"),
+      ...[searchSessionTool, sessionReadTool, provideResultsTool].map((tool) =>
+        toAgentJobCapability(tool, "session-ask"),
+      ),
+    ],
     captureResult(debugSessionPath?: string) {
       if (!capturedArguments) return undefined;
       return {
@@ -245,88 +236,6 @@ export function createSessionAskAttempt(params: {
       };
     },
   };
-}
-
-export async function runSessionAskAgent(params: {
-  ctx: ExtensionContext;
-  target: SessionLineageRow;
-  question: string;
-  indexPath: string;
-  askSettings: AskSettings | undefined;
-  thinkingLevel: ThinkingLevel | undefined;
-  signal?: AbortSignal | undefined;
-}): Promise<SessionAskAgentResult | undefined> {
-  const navigationData = loadSessionNavigationData(params.target.sessionPath);
-  const model =
-    resolveConfiguredModel(params.ctx.modelRegistry.getAvailable(), params.askSettings?.model) ??
-    params.ctx.model;
-  if (!model) {
-    throw new Error("No active model is available for session_ask.");
-  }
-
-  const attempt = createSessionAskAttempt({
-    navigationData,
-    target: params.target,
-    question: params.question,
-    indexPath: params.indexPath,
-  });
-
-  const cwd = attempt.cwd;
-  const resourceLoader = new DefaultResourceLoader({
-    cwd,
-    agentDir: getAgentDir(),
-    noExtensions: true,
-    noPromptTemplates: true,
-    noSkills: true,
-    appendSystemPromptOverride: (base) => [...base, attempt.systemPrompt],
-  });
-  await resourceLoader.reload();
-
-  const thinkingLevel = params.askSettings?.thinkingLevel ?? params.thinkingLevel;
-  const sessionManager = params.askSettings?.persistRuns
-    ? SessionManager.create(cwd, getDefaultSessionAskRunsDir())
-    : SessionManager.inMemory(cwd);
-  const debugSessionPath = params.askSettings?.persistRuns
-    ? sessionManager.getSessionFile()
-    : undefined;
-  const { session } = await createAgentSession({
-    cwd,
-    model,
-    modelRegistry: params.ctx.modelRegistry,
-    ...(thinkingLevel ? { thinkingLevel } : {}),
-    tools: attempt.tools,
-    customTools: attempt.customTools,
-    resourceLoader,
-    sessionManager,
-  });
-
-  const abortHandler = (): void => {
-    void session.abort();
-  };
-
-  try {
-    params.signal?.addEventListener("abort", abortHandler, { once: true });
-    if (params.signal?.aborted) {
-      await session.abort();
-      return undefined;
-    }
-
-    for (let attemptNumber = 1; attemptNumber <= MAX_SESSION_ASK_ATTEMPTS; attemptNumber += 1) {
-      const prompt =
-        attemptNumber === 1
-          ? attempt.prompt
-          : `You did not call ${PROVIDE_RESULTS_TOOL_NAME}. Continue from your prior work and call ${PROVIDE_RESULTS_TOOL_NAME} exactly once with the final markdown answer.`;
-      await session.prompt(prompt);
-      if (attempt.captureResult()) {
-        break;
-      }
-    }
-  } finally {
-    params.signal?.removeEventListener("abort", abortHandler);
-    session.dispose();
-  }
-
-  return attempt.captureResult(debugSessionPath);
 }
 
 export function buildNavigationPrompt(data: SessionNavigationData, question: string): string {

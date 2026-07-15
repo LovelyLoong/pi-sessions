@@ -2,7 +2,7 @@
   "name": "pi-sessions",
   "version": "0.8.0",
   "type": "module",
-  "description": "Maintained pi-sessions fork with Router-backed, bounded session_ask execution",
+  "description": "Maintained pi-sessions fork with Supervisor-backed session ask, handoff, and auto-title execution",
   "license": "MIT",
   "private": true,
   "repository": {
@@ -17,7 +17,7 @@
     "upstream": "https://github.com/thurstonsand/pi-sessions.git",
     "baselineTag": "v0.8.0",
     "baselineCommit": "ebf9bf7aa06e7210f145eb53e29a33ad50f0d0be",
-    "customization": "Router-backed session_ask through pi-agent-router",
+    "customization": "Supervisor Service V2-backed session ask, handoff, and auto-title through pi-agent-router",
     "publication": "git-only"
   },
   "keywords": [
@@ -46,8 +46,13 @@
   "piAgentRouterConsumer": {
     "required": true,
     "serviceId": "pi-agent-router",
-    "serviceContractVersion": 1,
-    "discoveryTopic": "pi-agent-router.service.discover.v1",
+    "serviceContractVersion": 2,
+    "discoveryTopic": "pi-agent-router.service.discover.v2",
+    "managedWorkloads": [
+      "session_ask",
+      "session_handoff",
+      "session_auto_title"
+    ],
     "missingOrAmbiguous": "fail-closed"
   },
   "scripts": {

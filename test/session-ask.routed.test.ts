@@ -1,32 +1,28 @@
 import path from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type {
-  AgentRouterServiceExecutionRequest,
-  ExecutionTarget,
-  PiSdkExecutionPayload,
-  RuntimeExecutionOptions,
-  RuntimeExecutionResult,
-} from "pi-agent-router";
+import type { AgentJobCapability, AgentWorkerExecution } from "pi-agent-router";
 import { afterEach, expect, it } from "vitest";
-import type { SessionAskAgentResult } from "../extensions/session-ask/agent.ts";
+import { createSessionAskAttempt } from "../extensions/session-ask/agent.ts";
 import { loadSessionNavigationData } from "../extensions/session-ask/navigate.ts";
 import {
   buildSessionAskTaskContract,
   createRoutedSessionAskRunner,
-  type SessionAskRouterService,
 } from "../extensions/session-ask/routed-agent.ts";
 import type { SessionAskRunRequest } from "../extensions/session-ask/runner.ts";
 import type { SessionLineageRow } from "../extensions/shared/session-index/index.ts";
+import { createAgentRouterV2ServiceFixture } from "./helpers/agent-router-v2.ts";
 import { createTestFilesystem } from "./test-helpers.ts";
 
 const testFs = createTestFilesystem("pi-sessions-routed-ask-");
-const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
 
-afterEach(() => {
-  if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-  else process.env.PI_CODING_AGENT_DIR = originalAgentDir;
-  testFs.cleanup();
-});
+function capability(
+  capabilities: readonly AgentJobCapability[] | undefined,
+  name: string,
+): AgentJobCapability {
+  const value = capabilities?.find((item) => item.toolName === name);
+  if (!value) throw new Error(`Missing capability ${name}`);
+  return value;
+}
 
 function targetSession(rawText = "RAW_SESSION_SENTINEL"): SessionLineageRow {
   const cwd = testFs.createTempDir();
@@ -67,79 +63,14 @@ function request(target = targetSession()): SessionAskRunRequest {
     question: "What decision was made?",
     indexPath: path.join(testFs.createTempDir(), "missing-index.sqlite"),
     askSettings: { persistRuns: true },
-    thinkingLevel: "max",
   };
 }
 
-function audit() {
-  return {
-    version: 1 as const,
-    routeId: "route-session-ask",
-    taskId: "session-ask:test",
-    taskKind: "session-analysis",
-    success: true,
-    decisionSource: "router",
-    selectedTarget: {
-      executorId: "pi",
-      model: "openai-codex/gpt-5.4-mini",
-      thinkingLevel: "medium",
-    },
-    selectedHealth: { status: "unknown" },
-    elapsedMs: 120,
-    fallbackCount: 1,
-    ranked: [],
-    attempts: [],
-  };
-}
+afterEach(() => testFs.cleanup());
 
-function successfulResult<TResult>(
-  task: RuntimeExecutionOptions<unknown>["task"],
-  target: ExecutionTarget,
-  value: TResult,
-): RuntimeExecutionResult<TResult> {
-  const decision = {
-    contractVersion: 1 as const,
-    routeId: "route-session-ask",
-    taskId: task.taskId,
-    source: "router" as const,
-    ranked: [
-      {
-        target,
-        rank: 1,
-        confidence: 0.9,
-        reason: "Configured test target.",
-      },
-    ],
-    decidedAt: "2026-03-22T00:00:00.000Z",
-  };
-  return {
-    planning: {
-      decision,
-      input: { contractVersion: 1, task: {} as never, candidates: [] },
-      rejections: [],
-      judgeFailures: [],
-    },
-    outcome: {
-      contractVersion: 1,
-      routeId: decision.routeId,
-      taskId: task.taskId,
-      decision,
-      attempts: [],
-      success: true,
-      selectedTarget: target,
-      result: value,
-      finishedAt: "2026-03-22T00:00:00.120Z",
-    },
-    diagnostics: [],
-    eventErrors: [],
-    audit: audit(),
-  };
-}
-
-it("builds a minimized sensitive task contract without raw session bodies or foreground state", () => {
+it("builds minimized sensitive metadata without raw session, question, or foreground state", () => {
   const params = request();
   const navigationData = loadSessionNavigationData(params.target.sessionPath);
-
   const task = buildSessionAskTaskContract(params, navigationData);
   const serialized = JSON.stringify(task);
 
@@ -150,144 +81,156 @@ it("builds a minimized sensitive task contract without raw session bodies or for
     output: { kind: "tool", contractName: "session-ask-result.v1" },
   });
   expect(task.requirements.allowedTools).toEqual(
-    expect.arrayContaining(["session_search", "session_read", "provide_results"]),
+    expect.arrayContaining(["read", "session_search", "session_read", "provide_results"]),
   );
   expect(serialized).not.toContain("RAW_SESSION_SENTINEL");
+  expect(serialized).not.toContain("What decision was made?");
   expect(serialized).not.toContain("sol-max");
   expect(serialized).not.toContain('"max"');
+  expect(serialized).not.toContain(params.target.sessionId);
 });
 
-it("keeps session reads private, creates fresh result capture per attempt, and ignores root max", async () => {
+it("keeps evidence and result capture private while running one owner-bound V2 full-Agent job", async () => {
   const params = request();
-  const executionTarget: ExecutionTarget = {
-    candidateId: "codex-mini",
-    executorId: "pi",
-    model: "openai-codex/gpt-5.4-mini",
-    thinkingLevel: "medium",
-  };
-  let capturedTask: RuntimeExecutionOptions<unknown>["task"] | undefined;
-  let capturedServiceRequest: { modelRegistry: unknown; cwd: string } | undefined;
-  const service: SessionAskRouterService = {
-    async execute<TResult = unknown, TPayload = unknown>(
-      serviceRequest: AgentRouterServiceExecutionRequest<TPayload>,
-    ) {
-      capturedServiceRequest = serviceRequest;
-      const options = serviceRequest.execution as RuntimeExecutionOptions<TPayload>;
-      capturedTask = options.task;
-      const signal = new AbortController().signal;
-      const first = (await options.createPayload(
-        executionTarget,
-        1,
-        signal,
-      )) as PiSdkExecutionPayload<SessionAskAgentResult>;
-      const second = (await options.createPayload(
-        executionTarget,
-        2,
-        signal,
-      )) as PiSdkExecutionPayload<SessionAskAgentResult>;
-      const readTool = first.customTools?.find(
-        (tool) => tool.name === "session_read",
-      ) as unknown as {
-        execute(id: string, params: unknown): Promise<{ content: Array<{ text?: string }> }>;
-      };
-      const readResult = await readTool.execute("read", {
-        entryId: "user-1",
-        after: 0,
-        body: "full",
-      });
-      expect(JSON.stringify(readResult)).toContain("RAW_SESSION_SENTINEL");
-      const provideFirst = first.customTools?.find(
-        (tool) => tool.name === "provide_results",
-      ) as unknown as {
-        execute(id: string, params: unknown): Promise<unknown>;
-      };
-      await provideFirst.execute("result-1", { answer: "stale", relevantFiles: [] });
-      expect(first.captureResult?.()).toMatchObject({ answer: "stale" });
-      expect(second.captureResult?.()).toBeUndefined();
-      const provideSecond = second.customTools?.find(
-        (tool) => tool.name === "provide_results",
-      ) as unknown as {
-        execute(id: string, params: unknown): Promise<unknown>;
-      };
-      await provideSecond.execute("result-2", {
-        answer: "verified routed answer",
+  const observed: {
+    read?: unknown;
+    descriptor?: unknown;
+    payload?: AgentWorkerExecution;
+  } = {};
+  const fixture = createAgentRouterV2ServiceFixture(async (serviceRequest) => {
+    observed.descriptor = serviceRequest.job.descriptor;
+    observed.payload = serviceRequest.job.execution.payload as AgentWorkerExecution;
+    const capabilities = serviceRequest.job.execution.capabilities;
+    observed.read = await capability(capabilities, "session_read").invoke(
+      { entryId: "user-1", after: 0, body: "full" },
+      serviceRequest.job.signal ?? new AbortController().signal,
+    );
+    await capability(capabilities, "provide_results").invoke(
+      {
+        answer: " verified supervised answer ",
         relevantFiles: [{ path: "/repo/file.ts", reason: "evidence" }],
-      });
-      const value = second.captureResult?.();
-      expect(options.outputContracts.validate(options.task, value)).toMatchObject({ ok: true });
-      return successfulResult(
-        options.task,
-        executionTarget,
-        value,
-      ) as unknown as RuntimeExecutionResult<TResult>;
-    },
-  };
+      },
+      serviceRequest.job.signal ?? new AbortController().signal,
+    );
+    return {
+      output: "Worker prose is not the structured result.",
+      candidateId: "codex-mini",
+      model: "openai-codex/gpt-5.4-mini",
+      thinkingLevel: "medium",
+    };
+  });
   const progress: string[] = [];
   params.onProgress = (message) => progress.push(message);
-  const runner = createRoutedSessionAskRunner({ service });
+  const runner = createRoutedSessionAskRunner({ service: fixture.service });
 
   const result = await runner(params);
 
+  expect(JSON.stringify(observed.read)).toContain("RAW_SESSION_SENTINEL");
+  expect(observed.payload).toMatchObject({
+    kind: "agent",
+    prompt: expect.stringContaining("What decision was made?"),
+    appendSystemPrompt: expect.stringContaining("evidence-first session analyst"),
+  });
+  expect(JSON.stringify(observed.descriptor)).not.toContain("RAW_SESSION_SENTINEL");
+  expect(JSON.stringify(observed.descriptor)).not.toContain("What decision was made?");
   expect(result).toMatchObject({
-    answer: "verified routed answer",
+    answer: "verified supervised answer",
     relevantFiles: [{ path: "/repo/file.ts", reason: "evidence" }],
     routeAudit: {
+      decisionSource: "supervisor-v2",
       selectedTarget: {
+        executorId: "codex-mini",
         model: "openai-codex/gpt-5.4-mini",
         thinkingLevel: "medium",
       },
+      fallbackCount: 0,
     },
   });
-  expect(JSON.stringify(capturedTask)).not.toContain("RAW_SESSION_SENTINEL");
-  expect(capturedServiceRequest).toMatchObject({
-    cwd: params.target.cwd,
-    modelRegistry: params.ctx.modelRegistry,
+  expect(result?.debugSessionPath).toBeUndefined();
+  const submitted = fixture.requests[0];
+  expect(submitted?.job.descriptor).toMatchObject({
+    contractVersion: 2,
+    jobClass: "full-agent",
+    priority: "interactive",
+    isolation: "process",
+    retention: { mode: "ephemeral" },
+    owner: { kind: "session", policy: { mode: "bound" } },
   });
+  expect(submitted?.job.signal).toBeInstanceOf(AbortSignal);
+  expect(submitted?.job.descriptor.capabilityNames).toEqual([
+    "read",
+    "grep",
+    "find",
+    "ls",
+    "session_search",
+    "session_read",
+    "provide_results",
+  ]);
   expect(progress).toEqual(
     expect.arrayContaining([
+      "Discovering the configured Agent Router Service V2…",
       "Selecting a configured Agent route…",
       expect.stringContaining("gpt-5.4-mini@medium"),
     ]),
   );
 });
 
-it("propagates cancellation and fails closed on the terminal routed outcome", async () => {
+it("creates fresh structured capture for every job", async () => {
+  const params = request();
+  const navigationData = loadSessionNavigationData(params.target.sessionPath);
+  const first = createSessionAskAttempt({
+    navigationData,
+    target: params.target,
+    question: params.question,
+    indexPath: params.indexPath,
+  });
+  const second = createSessionAskAttempt({
+    navigationData,
+    target: params.target,
+    question: params.question,
+    indexPath: params.indexPath,
+  });
+
+  await capability(first.capabilities, "provide_results").invoke(
+    { answer: "first", relevantFiles: [] },
+    new AbortController().signal,
+  );
+  expect(first.captureResult()).toMatchObject({ answer: "first" });
+  expect(second.captureResult()).toBeUndefined();
+});
+
+it("propagates caller cancellation to the supervised job", async () => {
   const params = request();
   const controller = new AbortController();
   params.signal = controller.signal;
-  const service: SessionAskRouterService = {
-    async execute<TResult = unknown, TPayload = unknown>(
-      serviceRequest: AgentRouterServiceExecutionRequest<TPayload>,
-    ) {
-      const options = serviceRequest.execution as RuntimeExecutionOptions<TPayload>;
-      expect(options.signal).toBe(controller.signal);
-      if (!options.signal?.aborted) {
-        await new Promise<void>((resolve) => {
-          options.signal?.addEventListener("abort", () => resolve(), { once: true });
-        });
-      }
-      const target: ExecutionTarget = {
-        candidateId: "codex-mini",
-        executorId: "pi",
-        model: "openai-codex/gpt-5.4-mini",
-        thinkingLevel: "medium",
-      };
-      const result = successfulResult(options.task, target, undefined);
-      result.outcome.success = false;
-      delete result.outcome.selectedTarget;
-      result.outcome.terminalFailure = "aborted";
-      return result as unknown as RuntimeExecutionResult<TResult>;
-    },
-  };
-  const runner = createRoutedSessionAskRunner({ service });
+  let supervisedSignal: AbortSignal | undefined;
+  const fixture = createAgentRouterV2ServiceFixture(async (serviceRequest) => {
+    supervisedSignal = serviceRequest.job.signal;
+    if (!supervisedSignal?.aborted) {
+      await new Promise<void>((resolve) =>
+        supervisedSignal?.addEventListener("abort", () => resolve(), { once: true }),
+      );
+    }
+    return { status: "cancelled" };
+  });
+  const runner = createRoutedSessionAskRunner({ service: fixture.service });
 
   const running = runner(params);
   controller.abort("cancelled by test");
-  await expect(running).rejects.toThrow("session_ask routed execution failed (aborted)");
+
+  await expect(running).rejects.toThrow("ended with 'cancelled'");
+  expect(supervisedSignal?.aborted).toBe(true);
 });
 
-it("fails closed before child execution when the mandatory Router service is missing", async () => {
+it("rejects a successful Worker turn that omits provide_results", async () => {
+  const fixture = createAgentRouterV2ServiceFixture(async () => ({ output: "assistant prose" }));
+  const runner = createRoutedSessionAskRunner({ service: fixture.service });
+
+  await expect(runner(request())).rejects.toThrow("did not call provide_results");
+});
+
+it("fails closed before job submission when Service V2 is missing", async () => {
   const runner = createRoutedSessionAskRunner();
 
-  await expect(runner(request())).rejects.toThrow("Agent Router service is not available");
+  await expect(runner(request())).rejects.toThrow("Agent Router Service V2 is unavailable");
 });

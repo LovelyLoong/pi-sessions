@@ -1,13 +1,19 @@
+import type { AgentRouterServiceJobRequestV2, AgentWorkerExecution } from "pi-agent-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createAgentRouterV2ServiceFixture } from "./helpers/agent-router-v2.ts";
 
-const { completeSimpleMock, loadSettingsMock } = vi.hoisted(() => ({
-  completeSimpleMock: vi.fn(),
+const { loadSettingsMock, resolveServiceMock } = vi.hoisted(() => ({
   loadSettingsMock: vi.fn(),
+  resolveServiceMock: vi.fn(),
 }));
 
-vi.mock("@earendil-works/pi-ai/compat", () => ({
-  completeSimple: completeSimpleMock,
-}));
+vi.mock("../extensions/shared/agent-router-v2.ts", async () => {
+  const actual = await vi.importActual<object>("../extensions/shared/agent-router-v2.ts");
+  return {
+    ...actual,
+    createAgentRouterServiceV2Resolver: vi.fn(() => resolveServiceMock),
+  };
+});
 
 vi.mock("../extensions/shared/settings.ts", () => ({
   loadSettings: loadSettingsMock,
@@ -39,211 +45,321 @@ beforeEach(() => {
   });
 });
 
+function installService(
+  handler: (request: AgentRouterServiceJobRequestV2) =>
+    | Promise<{ output?: unknown; status?: "failed" | "cancelled" }>
+    | {
+        output?: unknown;
+        status?: "failed" | "cancelled";
+      },
+) {
+  const fixture = createAgentRouterV2ServiceFixture(handler);
+  resolveServiceMock.mockResolvedValue(fixture.service);
+  return fixture;
+}
+
 describe("session auto-title extension", () => {
-  it("resolves the current session model at session start when cheap models are unavailable", async () => {
+  it("uses a V2 completion job even when no foreground or configured model resolves", async () => {
+    const fixture = installService(async () => ({
+      output: "Resolved Title",
+      model: "fixture/router-selected",
+    }));
     const { default: sessionAutoTitleExtension } = await import(
       "../extensions/session-auto-title.ts"
     );
     const { commands, handlers, pi } = createExtensionApi();
-
     sessionAutoTitleExtension(pi as never);
 
-    const sessionStart = handlers.get("session_start");
-    const title = commands.get("title");
-    expect(sessionStart).toBeDefined();
-    expect(title).toBeDefined();
+    const ctx = createRetitleContext({ availableModels: [], currentModel: undefined });
+    await handlers.get("session_start")?.({}, ctx as never);
+    await commands.get("title")?.("", ctx as never);
 
-    const currentModel = { provider: "openai", id: "gpt-5.4-mini" };
-    const ctx = createRetitleContext({
-      availableModels: [],
-      currentModel,
-    });
-    completeSimpleMock.mockResolvedValue({
-      stopReason: "stop",
-      content: [{ type: "text", text: "Resolved Title" }],
-    });
-
-    await sessionStart?.({}, ctx as never);
-    await title?.("", ctx as never);
-
-    expect(completeSimpleMock).toHaveBeenCalledTimes(1);
-    expect(completeSimpleMock.mock.calls[0]?.[0]).toEqual(currentModel);
     expect(pi.setSessionName).toHaveBeenCalledWith("Resolved Title");
+    expect(fixture.requests).toHaveLength(1);
+    const submitted = fixture.requests[0];
+    expect(submitted?.job.descriptor).toMatchObject({
+      contractVersion: 2,
+      jobClass: "completion",
+      priority: "interactive",
+      isolation: "process",
+      retention: { mode: "ephemeral" },
+      owner: { kind: "session", policy: { mode: "bound" } },
+      capabilityNames: [],
+    });
+    expect(submitted?.job.execution.capabilities).toBeUndefined();
+    expect(submitted?.job.execution.payload).toMatchObject({
+      kind: "completion",
+      maxTokens: 64,
+    });
+    expect(JSON.stringify(submitted?.job.descriptor)).not.toContain("gemini-flash-lite-latest");
+    expect(JSON.stringify(submitted?.job.execution.payload)).not.toContain(
+      "gemini-flash-lite-latest",
+    );
   });
 
-  it("uses the configured auto-title prompt in the user request", async () => {
+  it("preserves configured prompt and private context in the completion payload only", async () => {
     loadSettingsMock.mockReturnValue({
       autoTitle: {
         refreshTurns: 4,
         timeoutMs: 15_000,
-        model: {
-          provider: "google",
-          modelId: "gemini-flash-lite-latest",
-        },
+        model: { provider: "google", modelId: "gemini-flash-lite-latest" },
         prompt: "Name sessions like terse incident reports.",
       },
+    });
+    let payload: AgentWorkerExecution | undefined;
+    const fixture = installService(async (request) => {
+      payload = request.job.execution.payload as AgentWorkerExecution;
+      return { output: "Incident Report Title" };
     });
     const { default: sessionAutoTitleExtension } = await import(
       "../extensions/session-auto-title.ts"
     );
     const { commands, handlers, pi } = createExtensionApi();
-
     sessionAutoTitleExtension(pi as never);
-
-    const sessionStart = handlers.get("session_start");
-    const title = commands.get("title");
-    const configuredModel = { provider: "google", id: "gemini-flash-lite-latest" };
     const ctx = createRetitleContext({
-      availableModels: [configuredModel],
+      availableModels: [{ provider: "google", id: "gemini-flash-lite-latest" }],
       currentModel: { provider: "openai", id: "gpt-5.4-mini" },
     });
-    completeSimpleMock.mockResolvedValue({
-      stopReason: "stop",
-      content: [{ type: "text", text: "Incident Report Title" }],
-    });
 
-    await sessionStart?.({}, ctx as never);
-    await title?.("", ctx as never);
+    await handlers.get("session_start")?.({}, ctx as never);
+    await commands.get("title")?.("", ctx as never);
 
-    const requestContext = completeSimpleMock.mock.calls[0]?.[1];
-    const promptText = requestContext?.messages[0]?.content[0]?.text;
-    expect(requestContext).toMatchObject({
+    expect(payload).toMatchObject({
+      kind: "completion",
       systemPrompt: "Name sessions like terse incident reports.",
+      messages: [
+        {
+          role: "user",
+          content: [{ type: "text", text: expect.stringContaining("<session_context>") }],
+        },
+      ],
     });
-    expect(promptText).toContain("<session_context>");
-    expect(promptText).toContain(
+    const prompt = (payload as Extract<AgentWorkerExecution, { kind: "completion" }>)
+      .messages[0] as {
+      content: Array<{ text: string }>;
+    };
+    expect(prompt.content[0]?.text).toContain(
       "<title_instructions>\nName sessions like terse incident reports.\n</title_instructions>",
     );
-    expect(promptText).not.toContain("<current_title>");
+    expect(prompt.content[0]?.text).not.toContain("<current_title>");
+    expect(JSON.stringify(fixture.requests[0]?.job.descriptor)).not.toContain(
+      "Implement session auto-title",
+    );
   });
 
-  it("adds current-title preservation instructions only for periodic retitles", async () => {
+  it("adds current-title preservation instructions only for periodic jobs", async () => {
+    const fixture = installService(async () => ({ output: "Updated Title" }));
     const { generateAutoTitle } = await import("../extensions/session-auto-title/generate.ts");
     const ctx = createRetitleContext({
       availableModels: [],
       currentModel: { provider: "openai", id: "gpt-5.4-mini" },
     });
-    completeSimpleMock.mockResolvedValue({
-      stopReason: "stop",
-      content: [{ type: "text", text: "Updated Title" }],
-    });
+    const context = {
+      cwd: "/repo/app",
+      currentTitle: "Existing Title",
+      conversationText: "user: keep working",
+      userTurnCount: 5,
+      assistantTurnCount: 4,
+    };
 
     await generateAutoTitle(
       ctx as never,
-      { provider: "openai", id: "gpt-5.4-mini" } as never,
-      {
-        cwd: "/repo/app",
-        currentTitle: "Existing Title",
-        conversationText: "user: keep working",
-        userTurnCount: 5,
-        assistantTurnCount: 4,
-      },
+      undefined,
+      context,
       "manual",
       "Name this coding session.",
       15_000,
+      { resolveService: async () => fixture.service, sessionId: "session-auto-title" },
     );
     await generateAutoTitle(
       ctx as never,
-      { provider: "openai", id: "gpt-5.4-mini" } as never,
-      {
-        cwd: "/repo/app",
-        currentTitle: "Existing Title",
-        conversationText: "user: keep working",
-        userTurnCount: 5,
-        assistantTurnCount: 4,
-      },
+      undefined,
+      context,
       "periodic",
       "Name this coding session.",
       15_000,
+      { resolveService: async () => fixture.service, sessionId: "session-auto-title" },
     );
 
-    const manualRequestContext = completeSimpleMock.mock.calls[0]?.[1];
-    const periodicRequestContext = completeSimpleMock.mock.calls[1]?.[1];
-    const manualPrompt = manualRequestContext.messages[0]?.content[0]?.text;
-    const periodicPrompt = periodicRequestContext.messages[0]?.content[0]?.text;
-    expect(manualRequestContext.systemPrompt).toBe("Name this coding session.");
-    expect(manualPrompt).toContain(
-      "<title_instructions>\nName this coding session.\n</title_instructions>",
-    );
-    expect(manualPrompt).not.toContain("<current_title>");
-    expect(periodicRequestContext.systemPrompt).toBe(
+    const manual = fixture.requests[0]?.job.execution.payload as Extract<
+      AgentWorkerExecution,
+      { kind: "completion" }
+    >;
+    const periodic = fixture.requests[1]?.job.execution.payload as Extract<
+      AgentWorkerExecution,
+      { kind: "completion" }
+    >;
+    expect(manual.systemPrompt).toBe("Name this coding session.");
+    expect(JSON.stringify(manual.messages)).not.toContain("<current_title>");
+    expect(periodic.systemPrompt).toBe(
       "Name this coding session.\n\nPreserve the current title unless the conversation has meaningfully shifted.",
     );
-    expect(periodicPrompt).toContain("<current_title>Existing Title</current_title>");
-    expect(periodicPrompt).toContain(
-      "<title_instructions>\nName this coding session.\n\nPreserve the current title unless the conversation has meaningfully shifted.\n</title_instructions>",
+    expect(JSON.stringify(periodic.messages)).toContain(
+      "<current_title>Existing Title</current_title>",
     );
+    expect(fixture.requests[0]?.job.descriptor.priority).toBe("interactive");
+    expect(fixture.requests[1]?.job.descriptor.priority).toBe("background");
   });
 
-  it("does not retry a second model after startup picks one resolved model", async () => {
+  it("surfaces supervised manual failures through the existing command UI", async () => {
+    installService(async () => {
+      throw new Error("quota exceeded");
+    });
     const { default: sessionAutoTitleExtension } = await import(
       "../extensions/session-auto-title.ts"
     );
     const { commands, handlers, pi } = createExtensionApi();
-
     sessionAutoTitleExtension(pi as never);
+    const ctx = createRetitleContext({ availableModels: [], currentModel: undefined });
 
-    const sessionStart = handlers.get("session_start");
-    const title = commands.get("title");
-    expect(sessionStart).toBeDefined();
-    expect(title).toBeDefined();
+    await handlers.get("session_start")?.({}, ctx as never);
+    await commands.get("title")?.("", ctx as never);
 
-    const configuredModel = { provider: "google", id: "gemini-flash-lite-latest" };
-    const currentModel = { provider: "openai", id: "gpt-5.4-mini" };
-    const ctx = createRetitleContext({
-      availableModels: [configuredModel],
-      currentModel,
-    });
-    completeSimpleMock.mockResolvedValue({
-      stopReason: "error",
-      errorMessage: "quota exceeded",
-      content: [],
-    });
-
-    await sessionStart?.({}, ctx as never);
-    await title?.("", ctx as never);
-
-    expect(completeSimpleMock).toHaveBeenCalledTimes(1);
-    expect(completeSimpleMock.mock.calls[0]?.[0]).toEqual(configuredModel);
     expect(ctx.ui.notify).toHaveBeenCalledWith("Session retitle failed.", "error");
   });
 
-  it("surfaces background auto-title failures as a warning notification", async () => {
+  it("surfaces background supervised failures as the existing warning", async () => {
+    installService(async () => {
+      throw new Error("quota exceeded");
+    });
     const { default: sessionAutoTitleExtension } = await import(
       "../extensions/session-auto-title.ts"
     );
     const { handlers, pi } = createExtensionApi();
-
     sessionAutoTitleExtension(pi as never);
-
-    const sessionStart = handlers.get("session_start");
-    const turnEnd = handlers.get("turn_end");
-    expect(sessionStart).toBeDefined();
-    expect(turnEnd).toBeDefined();
-
-    const configuredModel = { provider: "google", id: "gemini-flash-lite-latest" };
     const ctx = createRetitleContext({
-      availableModels: [configuredModel],
-      currentModel: { provider: "openai", id: "gpt-5.4-mini" },
+      availableModels: [],
+      currentModel: undefined,
       hasUI: true,
     });
-    completeSimpleMock.mockResolvedValue({
-      stopReason: "error",
-      errorMessage: "quota exceeded",
-      content: [],
-    });
 
-    await sessionStart?.({}, ctx as never);
-    await turnEnd?.({}, ctx as never);
-
+    await handlers.get("session_start")?.({}, ctx as never);
+    await handlers.get("turn_end")?.({}, ctx as never);
     await new Promise((resolve) => setTimeout(resolve, 0));
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(completeSimpleMock).toHaveBeenCalledTimes(1);
     expect(ctx.ui.notify).toHaveBeenCalledWith(
       "Auto-title failed: quota exceeded. Open /title for details.",
       "warning",
     );
+  });
+
+  it("rejects empty output and enforces the configured completion deadline", async () => {
+    const { generateAutoTitle } = await import("../extensions/session-auto-title/generate.ts");
+    const ctx = createRetitleContext({ availableModels: [], currentModel: undefined });
+    const titleContext = {
+      cwd: "/repo/app",
+      currentTitle: undefined,
+      conversationText: "user: private context",
+      userTurnCount: 1,
+      assistantTurnCount: 1,
+    };
+    const empty = createAgentRouterV2ServiceFixture(async () => ({ output: "   " }));
+    await expect(
+      generateAutoTitle(
+        ctx as never,
+        undefined,
+        titleContext,
+        "manual",
+        "Name this session.",
+        100,
+        { resolveService: async () => empty.service, sessionId: "session-auto-title" },
+      ),
+    ).resolves.toMatchObject({
+      ok: false,
+      failure: { message: "Model returned an empty title." },
+    });
+
+    const stalled = createAgentRouterV2ServiceFixture(async (request) => {
+      const signal = request.job.signal;
+      if (!signal?.aborted) {
+        await new Promise<void>((resolve) =>
+          signal?.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      }
+      return { status: "cancelled" };
+    });
+    await expect(
+      generateAutoTitle(ctx as never, undefined, titleContext, "manual", "Name this session.", 5, {
+        resolveService: async () => stalled.service,
+        sessionId: "session-auto-title",
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      failure: { message: "Request was aborted." },
+    });
+  });
+
+  it("runs bulk retitle through completion jobs without requiring a resolved model", async () => {
+    const fixture = createAgentRouterV2ServiceFixture(async () => ({ output: "Bulk Title" }));
+    const { createSessionAutoTitleController } = await import(
+      "../extensions/session-auto-title/controller.ts"
+    );
+    const { runBulkRetitle } = await import("../extensions/session-auto-title/retitle.ts");
+    const { pi } = createExtensionApi();
+    const ctx = createRetitleContext({ availableModels: [], currentModel: undefined });
+    const controller = createSessionAutoTitleController({
+      refreshTurns: 4,
+      timeoutMs: 15_000,
+      model: undefined,
+      prompt: "Default auto-title prompt",
+    });
+    controller.handleSessionStart(ctx as never);
+
+    const result = await runBulkRetitle(
+      pi as never,
+      controller,
+      ctx as never,
+      undefined,
+      {
+        scope: "folder",
+        sessions: [{ path: "/tmp/session.jsonl", name: undefined }] as never,
+        totalCount: 1,
+        untitledCount: 1,
+      },
+      "backfill",
+      () => 1,
+      "Name this session.",
+      15_000,
+      {
+        resolveService: async () => fixture.service,
+        signal: new AbortController().signal,
+        priority: "background",
+      },
+    );
+
+    expect(result).toEqual({ attempted: 1, retitled: 1, unchanged: 0, failed: 0 });
+    expect(fixture.requests[0]?.job.descriptor).toMatchObject({
+      jobClass: "completion",
+      priority: "background",
+    });
+  });
+
+  it("cancels in-flight title jobs on session shutdown", async () => {
+    let supervisedSignal: AbortSignal | undefined;
+    installService(async (request) => {
+      supervisedSignal = request.job.signal;
+      if (!supervisedSignal?.aborted) {
+        await new Promise<void>((resolve) =>
+          supervisedSignal?.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      }
+      return { status: "cancelled" };
+    });
+    const { default: sessionAutoTitleExtension } = await import(
+      "../extensions/session-auto-title.ts"
+    );
+    const { handlers, pi } = createExtensionApi();
+    sessionAutoTitleExtension(pi as never);
+    const ctx = createRetitleContext({ availableModels: [], currentModel: undefined });
+
+    await handlers.get("session_start")?.({}, ctx as never);
+    await handlers.get("turn_end")?.({}, ctx as never);
+    await Promise.resolve();
+    await handlers.get("session_shutdown")?.({}, ctx as never);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(supervisedSignal?.aborted).toBe(true);
   });
 });
 
@@ -252,6 +368,7 @@ function createExtensionApi() {
   const handlers = new Map<string, (event: unknown, ctx: unknown) => Promise<void>>();
   const pi = {
     appendEntry: vi.fn(),
+    events: { emit: vi.fn(), on: vi.fn(() => () => {}) },
     on(event: string, handler: (event: unknown, ctx: unknown) => Promise<void>) {
       handlers.set(event, handler);
     },
@@ -263,13 +380,12 @@ function createExtensionApi() {
     },
     setSessionName: vi.fn(),
   };
-
   return { commands, handlers, pi };
 }
 
 function createRetitleContext(options: {
   availableModels: Array<{ provider: string; id: string }>;
-  currentModel: { provider: string; id: string };
+  currentModel: { provider: string; id: string } | undefined;
   hasUI?: boolean;
 }) {
   const entries = [
@@ -296,7 +412,6 @@ function createRetitleContext(options: {
       },
     },
   ];
-
   return {
     cwd: "/repo/app",
     hasUI: options.hasUI ?? false,
@@ -305,30 +420,16 @@ function createRetitleContext(options: {
       getAvailable() {
         return options.availableModels;
       },
-      async getApiKeyAndHeaders() {
-        return { ok: true, apiKey: "test-key", headers: undefined };
-      },
     },
     sessionManager: {
-      getBranch() {
-        return entries;
-      },
-      getEntries() {
-        return entries;
-      },
-      getLeafId() {
-        return "assistant-1";
-      },
-      getSessionFile() {
-        return "/tmp/session.jsonl";
-      },
-      getSessionName() {
-        return undefined;
-      },
+      getBranch: () => entries,
+      getEntries: () => entries,
+      getLeafId: () => "assistant-1",
+      getSessionFile: () => "/tmp/session.jsonl",
+      getSessionId: () => "session-auto-title",
+      getSessionName: () => undefined,
     },
-    ui: {
-      notify: vi.fn(),
-    },
+    ui: { notify: vi.fn() },
     waitForIdle: vi.fn(async () => {}),
   };
 }

@@ -34,6 +34,8 @@ No build/compile step — The pi framework loads extensions directly from TypeSc
 - Wrap multi-step writes in transactions and run them with `db.transaction(fn).immediate()` — a deferred read-then-write transaction fails with `SQLITE_BUSY` on the snapshot upgrade
 - SQLite is accessed via `bun:sqlite` when using bun as the runtime, `better-sqlite3` otherwise
 - use `.ts` extensions for repo-local imports
+- All Pi-model work must use the configured `pi-agent-router` Service V2 boundary in `extensions/shared/agent-router-v2.ts`; direct AgentSession/completion calls, Service V1 execution, and local Router runtimes are compliance failures.
+- Keep prompts, session bodies, paths, tool arguments/results, and capability closures out of public task/descriptor/progress/audit metadata.
 
 ## Project structure
 
@@ -45,4 +47,4 @@ No build/compile step — The pi framework loads extensions directly from TypeSc
 - **Session messaging**: entrypoint at `extensions/session-messaging.ts`; broker/client/runtime logic at `extensions/session-messaging/`.
 - **Session reference picker**: entrypoint at `extensions/session-handoff.ts`; core logic at `extensions/session-handoff/picker.ts` and `extensions/session-handoff/query.ts`.
 - **Session auto-title**: entrypoint at `extensions/session-auto-title.ts`; core logic at `extensions/session-auto-title/`.
-- **Shared utilities**: no primary entrypoint; core logic at `extensions/shared/`.
+- **Shared utilities**: no primary entrypoint; core logic at `extensions/shared/`, including configured Service V2 discovery, bounded owner/job construction, private capability adaptation, and cleanup-gated stream results in `agent-router-v2.ts`.

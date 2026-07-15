@@ -1,5 +1,7 @@
 # Session Handoff Capability Plan
 
+> **Runtime update (2026-07-15):** This document preserves the handoff UX/domain design. Global Supervisor T109 now runs structured extraction as a bounded Router Service V2 `full-agent` job with private read-only and `create_handoff_context` capabilities; see [`../agent-router.md`](../agent-router.md).
+
 ## Context
 
 `session_search` and `session_ask` solve discovery and recall across prior Pi work. They do not solve the other half of long-running work: deliberately moving a live conversation into a fresh session without losing the thread.
@@ -77,9 +79,10 @@ The handoff command should behave like this:
 8. once accepted, the extension creates a prepared child session containing only a native session header with `parentSession`
 9. the extension packages the approved handoff payload into `PI_SESSIONS_HANDOFF_BOOTSTRAP` as base64-encoded JSON, including the target child session id
 10. the child session is activated:
-   - plain `/handoff <goal>` switches into the prepared child session in-process
-   - split-pane handoff invokes Ghostty's AppleScript split API via `/usr/bin/osascript` to launch a fresh `pi --session <full-uuid>` in the new pane
-11. on child-session start, the extension consumes the bootstrap env var, validates that the target session is still fresh, appends durable handoff metadata, and sends the approved handoff prompt as the first user message
+
+- plain `/handoff <goal>` switches into the prepared child session in-process
+- split-pane handoff invokes Ghostty's AppleScript split API via `/usr/bin/osascript` to launch a fresh `pi --session <full-uuid>` in the new pane
+1. on child-session start, the extension consumes the bootstrap env var, validates that the target session is still fresh, appends durable handoff metadata, and sends the approved handoff prompt as the first user message
 
 This keeps the current session alive when the user asks for a background handoff, while still making the new session visibly real rather than pretending the old UI simply continued.
 

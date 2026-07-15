@@ -4,7 +4,7 @@
 
 `pi-sessions` turns your old Pi sessions into something you can actually reuse. It gives you search, follow-up Q&A, deliberate handoffs into new child sessions, automatic session titles, and a local index that keeps future sessions searchable.
 
-> **Maintained fork:** This repository is `https://github.com/LovelyLoong/pi-sessions`, derived from the official [`thurstonsand/pi-sessions`](https://github.com/thurstonsand/pi-sessions) and published `pi-sessions@0.8.0` baseline. It is not the official npm package. The intentional customization routes `session_ask` through the sibling [`pi-agent-router`](https://github.com/LovelyLoong/pi-agent-router) package. See [`UPSTREAM.md`](UPSTREAM.md) for exact provenance and the update procedure.
+> **Maintained fork:** This repository is `https://github.com/LovelyLoong/pi-sessions`, derived from the official [`thurstonsand/pi-sessions`](https://github.com/thurstonsand/pi-sessions) and published `pi-sessions@0.8.0` baseline. It is not the official npm package. The intentional customization routes `session_ask`, handoff extraction, and auto-title generation through the sibling [`pi-agent-router`](https://github.com/LovelyLoong/pi-agent-router) global Supervisor Service V2. See [`UPSTREAM.md`](UPSTREAM.md) for exact provenance and the update procedure.
 
 ## Screenshots
 
@@ -43,9 +43,9 @@ npm ci
 npm run check
 ```
 
-Then add both local paths to Pi settings using the filtered activation example in [the routed install/activation/maintenance/rollback guide](docs/agent-router.md). Do not load this fork alongside npm `pi-sessions`; duplicate package identities would register the same tools/hooks twice.
+Source installation does not authorize live activation. The global Supervisor T109 source migration is locally verified, while effective-package audit, exact-source attestation, settings backup, and cutover remain T113. Follow [the Supervisor V2 operations and rollback guide](docs/agent-router.md) when that separate change is authorized. Never load this fork alongside npm `pi-sessions`; duplicate package identities would register the same tools/hooks twice.
 
-Before activation, generate and review Router configuration, run static Doctor, preserve the existing extension filter, and back up settings. The pinned official npm package remains the rollback path and requires no session/index migration.
+Before any future activation, migrate/review Router V2 configuration, run static Doctor, preserve the desired extension filters and unrelated settings, and create a last-compliant backup. The pinned official npm package requires no session/index migration for rollback.
 
 If you want the unmodified official package instead, use `pi install npm:pi-sessions`; that release does not currently discover this Router service.
 
@@ -187,16 +187,13 @@ To manage existing titles, run `/title`, where you can:
 
 ![session title window](images/session-title.png)
 
-Note that generating titles for all sessions can take some time, and will hit your configured model with the full contents of all sessions.
+Generating titles for all sessions can take some time. Each title is a bounded Router Service V2 completion job; private session context is sent only in the selected Worker payload, not task/descriptor/audit metadata.
 
 - automatic retitles run every few turns
 - if you manually rename a session with `/name`, automatic retitling pauses for that session
 - Regenerate the title for the current session to resume automatic retitling
-- if unconfigured, it will attempt to use these models in order, first one that is available:
-  - `google/gemini-flash-lite-latest`
-  - `anthropic/claude-haiku-4-5`
-  - `openai/gpt-5.4-mini`
-  - your currently configured model
+- Router V2 configuration is the sole completion target/model/thinking authority
+- the legacy `sessions.autoTitle.model` setting remains readable for configuration compatibility but does not select the Worker
 
 To change auto-titling settings, edit `~/.pi/agent/settings.json`:
 
@@ -224,4 +221,4 @@ npm audit --audit-level=high
 
 GitHub source is the distribution boundary for this fork. `package.json` is marked private and there is no npm-release workflow, preventing accidental publication under the official package name.
 
-For every official update, follow [`UPSTREAM.md`](UPSTREAM.md): fetch the configured `upstream` remote, record the new baseline, integrate official changes while preserving the narrow Router boundary, and rerun both repositories plus clean sibling-clone/disposable Pi verification. For an end-to-end manual flow, see [SMOKE.md](./SMOKE.md).
+For every official update, follow [`UPSTREAM.md`](UPSTREAM.md): fetch the configured `upstream` remote, record the new baseline, integrate official changes while preserving the Supervisor Service V2 boundary for ask/handoff/title, and rerun both repositories plus clean sibling-clone/disposable Pi verification. For current ownership, privacy, deferred activation, and rollback details, see [`docs/agent-router.md`](docs/agent-router.md). For an end-to-end manual flow, see [SMOKE.md](./SMOKE.md).

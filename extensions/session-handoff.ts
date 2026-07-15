@@ -46,6 +46,10 @@ import {
   launchSplitHandoffSession,
   validateSplitHandoffPrerequisites,
 } from "./session-handoff/spawn.ts";
+import {
+  type AgentRouterServiceV2Resolver,
+  createAgentRouterServiceV2Resolver,
+} from "./shared/agent-router-v2.ts";
 import { isTuiMode } from "./shared/pi-mode.ts";
 import { loadSettings } from "./shared/settings.ts";
 
@@ -75,6 +79,7 @@ interface HandoffPromptContext {
 
 export default function sessionHandoffExtension(pi: ExtensionAPI): void {
   const settings = loadSettings();
+  const resolveService = createAgentRouterServiceV2Resolver({ events: pi.events });
   let identifiedGhosttyTerminalId: string | undefined;
 
   if (isGhosttyHandoffAvailable()) {
@@ -166,11 +171,6 @@ export default function sessionHandoffExtension(pi: ExtensionAPI): void {
         return;
       }
 
-      if (!ctx.model) {
-        ctx.ui.notify("No model selected", "error");
-        return;
-      }
-
       const sessionContext = buildSessionContext(
         ctx.sessionManager.getEntries(),
         ctx.sessionManager.getLeafId(),
@@ -194,7 +194,9 @@ export default function sessionHandoffExtension(pi: ExtensionAPI): void {
           ctx,
           "Generating handoff draft...",
           async (signal: AbortSignal) =>
-            generateHandoffDraft(ctx, parsedArgs.goal, pi.getThinkingLevel(), signal),
+            generateHandoffDraft(ctx, parsedArgs.goal, pi.getThinkingLevel(), signal, false, {
+              resolveService,
+            }),
         );
       } catch (error) {
         ctx.ui.notify(formatHandoffError(error), "error");
@@ -321,7 +323,7 @@ export default function sessionHandoffExtension(pi: ExtensionAPI): void {
 
     try {
       if (isChildGeneratedHandoffBootstrap(bootstrap)) {
-        await startChildGeneratedHandoff(pi, ctx, bootstrap, pi.getThinkingLevel());
+        await startChildGeneratedHandoff(pi, ctx, bootstrap, pi.getThinkingLevel(), resolveService);
         return;
       }
 
@@ -378,10 +380,6 @@ async function executeSessionHandoffTool(
   const goal = params.goal.trim();
   if (!goal) {
     throw new Error("session_handoff requires a goal.");
-  }
-
-  if (!ctx.model) {
-    throw new Error("No model selected.");
   }
 
   const preflightError = await validateSplitHandoffPrerequisites(pi, ctx);
@@ -475,6 +473,7 @@ async function startChildGeneratedHandoff(
   ctx: ExtensionContext,
   bootstrap: ChildGeneratedHandoffBootstrap,
   thinkingLevel: ThinkingLevel | undefined,
+  resolveService: AgentRouterServiceV2Resolver,
 ): Promise<void> {
   const entries = ctx.sessionManager.getEntries();
   if (hasUserMessages(entries)) {
@@ -501,6 +500,7 @@ async function startChildGeneratedHandoff(
           thinkingLevel,
           signal,
           bootstrap.requestResponse ?? false,
+          { resolveService },
         ),
     );
     if (!generatedDraft) {

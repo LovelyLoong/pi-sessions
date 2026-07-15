@@ -1,5 +1,7 @@
 # Session Ask as a Navigating Sub-Agent
 
+> **Runtime update (2026-07-15):** The navigation and tool contract below remains current. Global Supervisor T109 now executes it as a bounded Router Service V2 `full-agent` job with private parent capabilities. Worker sessions are in-memory, so persisted debug runs and the old three-prompt retry described below no longer apply; see [`../agent-router.md`](../agent-router.md).
+
 ## Status
 
 Accepted
@@ -81,13 +83,16 @@ Spans render as:
   ````md
   ...
   ````
+
 - branch_summary:
   entry: abc123
   timestamp: ...
   content:
+
     ````md
     ...
     ````
+
 ```
 
 The start id is a read anchor. The end id is the `pathTarget` for reading that span. `branches_to` lists the next span starts; multiple values indicate a fork. `on_active_branch` marks membership in the current live path, while shared trunk spans may both be active and branch to abandoned spans.
@@ -109,7 +114,9 @@ branches: leafId*
 span: (spanStart, spanEnd) on_active_branch; before 7; after 2
 snippet:
 ````
+
 ...
+
 ````
 ```
 

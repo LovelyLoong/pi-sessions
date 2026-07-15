@@ -9,7 +9,7 @@ import type { Focusable, TUI } from "@earendil-works/pi-tui";
 import { matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { RetitleCommandOutcome, RetitleMode, RetitleScope } from "./command.ts";
 import type { AutoRetitleStatus, SessionAutoTitleController } from "./controller.ts";
-import type { AutoTitleFailure } from "./generate.ts";
+import type { AutoTitleFailure, AutoTitleSupervisorDependencies } from "./generate.ts";
 import {
   buildBulkRetitleMessage,
   buildRetitleScopeScan,
@@ -59,6 +59,7 @@ export async function showRetitleWizard(
   systemPrompt: string,
   timeoutMs: number,
   options?: RetitleWizardOptions,
+  supervisor: AutoTitleSupervisorDependencies = {},
 ): Promise<RetitleCommandOutcome> {
   return ctx.ui.custom<RetitleCommandOutcome>(
     (tui, theme, _keybindings, done) =>
@@ -74,6 +75,7 @@ export async function showRetitleWizard(
         timeoutMs,
         done,
         options,
+        supervisor,
       ),
     {
       overlay: true,
@@ -104,6 +106,7 @@ class RetitleWizardPanel implements Focusable {
     private readonly timeoutMs: number,
     private readonly done: (result: RetitleCommandOutcome) => void,
     options?: RetitleWizardOptions,
+    private readonly supervisor: AutoTitleSupervisorDependencies = {},
   ) {
     this.step = options?.initialInvocation
       ? { kind: "scan", scope: options.initialInvocation.scope }
@@ -255,6 +258,7 @@ class RetitleWizardPanel implements Focusable {
       systemPrompt: this.systemPrompt,
       timeoutMs: this.timeoutMs,
       getSessionEpoch: this.getSessionEpoch,
+      supervisor: this.supervisor,
     });
     if (result.ok) {
       this.done("success");
@@ -315,6 +319,7 @@ class RetitleWizardPanel implements Focusable {
       this.getSessionEpoch,
       this.systemPrompt,
       this.timeoutMs,
+      this.supervisor,
     );
     notifyBulkRetitleResult(this.ctx, scan, mode, result);
     this.done(

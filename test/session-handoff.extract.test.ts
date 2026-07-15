@@ -1,26 +1,22 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AgentJobCapability, AgentWorkerExecution } from "pi-agent-router";
+import { describe, expect, it } from "vitest";
 import {
   assembleHandoffDraft,
   buildExtractionPrompt,
+  buildHandoffTaskContract,
   extractHandoffContext,
   generateHandoffDraft,
 } from "../extensions/session-handoff/extract.ts";
+import { createAgentRouterV2ServiceFixture } from "./helpers/agent-router-v2.ts";
 
-const { createAgentSessionMock } = vi.hoisted(() => ({
-  createAgentSessionMock: vi.fn(),
-}));
-
-vi.mock("@earendil-works/pi-coding-agent", async () => {
-  const actual = await vi.importActual<object>("@earendil-works/pi-coding-agent");
-  return {
-    ...actual,
-    createAgentSession: createAgentSessionMock,
-  };
-});
-
-afterEach(() => {
-  createAgentSessionMock.mockReset();
-});
+function capability(
+  capabilities: readonly AgentJobCapability[] | undefined,
+  name: string,
+): AgentJobCapability {
+  const value = capabilities?.find((item) => item.toolName === name);
+  if (!value) throw new Error(`Missing capability ${name}`);
+  return value;
+}
 
 describe("session handoff extraction", () => {
   it("assembles the draft in the expected order and omits empty sections", () => {
@@ -112,21 +108,34 @@ describe("session handoff extraction", () => {
     });
   });
 
-  it("builds a draft from the deep extraction agent", async () => {
-    createAgentSessionMock.mockResolvedValue(
-      createMockAgentSession({
-        title: "Finish handoff phase 1",
-        summary: "The command is partly implemented.",
-        relevantFiles: ["extensions/session-handoff.ts"],
-        nextTask: "Finish phase 1 and verify it.",
-        openQuestions: ["Should the preview use an overlay?"],
-      }),
-    );
+  it("submits a private owner-bound V2 full-Agent job and builds the existing draft", async () => {
+    let payload: AgentWorkerExecution | undefined;
+    const fixture = createAgentRouterV2ServiceFixture(async (request) => {
+      payload = request.job.execution.payload as AgentWorkerExecution;
+      await capability(request.job.execution.capabilities, "create_handoff_context").invoke(
+        {
+          title: "Finish handoff phase 1",
+          summary: "The command is partly implemented.",
+          relevantFiles: ["extensions/session-handoff.ts"],
+          nextTask: "Finish phase 1 and verify it.",
+          openQuestions: ["Should the preview use an overlay?"],
+        },
+        request.job.signal ?? new AbortController().signal,
+      );
+      return {
+        output: "Worker prose is ignored.",
+        model: "openai-codex/gpt-5.4-mini",
+        thinkingLevel: "medium",
+      };
+    });
 
     const result = await generateHandoffDraft(
       createGenerationContext(),
       "Finish phase 1.",
-      "medium",
+      "max",
+      undefined,
+      false,
+      { resolveService: async () => fixture.service },
     );
 
     expect(result?.sessionId).toBe("session-123");
@@ -135,98 +144,141 @@ describe("session handoff extraction", () => {
     expect(result?.draft).toContain("## Relevant Files\n- extensions/session-handoff.ts");
     expect(result?.draft).toContain("## Context\nThe command is partly implemented.");
     expect(result?.draft).toContain("## Open Questions\n- Should the preview use an overlay?");
-
-    const [options] = createAgentSessionMock.mock.calls[0] ?? [];
-    expect(options).toMatchObject({
-      cwd: "/tmp/project",
-      model: { provider: "openai", id: "gpt-5.4", reasoning: true },
-      thinkingLevel: "medium",
-      tools: ["read", "grep", "find", "ls", "create_handoff_context"],
+    expect(payload).toMatchObject({
+      kind: "agent",
+      prompt: expect.stringContaining("## Goal\nFinish phase 1."),
+      appendSystemPrompt: expect.stringContaining("create_handoff_context exactly once"),
     });
-    expect(options.customTools).toHaveLength(1);
+    expect(fixture.requests[0]?.job.descriptor).toMatchObject({
+      contractVersion: 2,
+      jobClass: "full-agent",
+      priority: "interactive",
+      isolation: "process",
+      retention: { mode: "ephemeral" },
+      owner: { kind: "session", policy: { mode: "bound" } },
+      capabilityNames: ["read", "grep", "find", "ls", "create_handoff_context"],
+    });
+    expect(JSON.stringify(fixture.requests[0]?.job.descriptor)).not.toContain(
+      "Please implement phase 1.",
+    );
+    expect(JSON.stringify(fixture.requests[0]?.job.descriptor)).not.toContain("Finish phase 1.");
+    expect(JSON.stringify(fixture.requests[0]?.job.descriptor)).not.toContain(
+      '"thinkingLevel":"max"',
+    );
   });
 
-  it("passes the serialized conversation and goal to the deep extraction agent", async () => {
-    let prompt = "";
-    createAgentSessionMock.mockResolvedValue(
-      createMockAgentSession(undefined, (value) => {
-        prompt = value;
-      }),
-    );
+  it("keeps serialized conversation and goal private to the Worker prompt", async () => {
+    let payload: AgentWorkerExecution | undefined;
+    const fixture = createAgentRouterV2ServiceFixture(async (request) => {
+      payload = request.job.execution.payload as AgentWorkerExecution;
+      return { output: "No structured call" };
+    });
 
     await expect(
-      generateHandoffDraft(createGenerationContext(), "Finish phase 1.", "medium"),
+      generateHandoffDraft(
+        createGenerationContext(),
+        "Finish phase 1.",
+        "medium",
+        undefined,
+        false,
+        { resolveService: async () => fixture.service },
+      ),
     ).rejects.toThrow("Handoff extraction did not return structured context.");
 
-    expect(prompt).toContain("## Conversation\n[User]: Please implement phase 1.");
-    expect(prompt).toContain("## Goal\nFinish phase 1.");
-    expect(prompt).toContain("Call create_handoff_context exactly once.");
+    expect(payload).toMatchObject({
+      kind: "agent",
+      prompt: expect.stringContaining("## Conversation\n[User]: Please implement phase 1."),
+    });
+    expect((payload as Extract<AgentWorkerExecution, { kind: "agent" }>).prompt).toContain(
+      "## Goal\nFinish phase 1.",
+    );
   });
 
   it("rejects generated titles longer than 64 characters", async () => {
-    createAgentSessionMock.mockResolvedValue(
-      createMockAgentSession({
-        title:
-          "This generated handoff title is intentionally much longer than sixty four characters",
-        summary: "The command is partly implemented.",
-        relevantFiles: [],
-        nextTask: "Finish phase 1 and verify it.",
-      }),
-    );
+    const fixture = createAgentRouterV2ServiceFixture(async (request) => {
+      await capability(request.job.execution.capabilities, "create_handoff_context").invoke(
+        {
+          title:
+            "This generated handoff title is intentionally much longer than sixty four characters",
+          summary: "The command is partly implemented.",
+          relevantFiles: [],
+          nextTask: "Finish phase 1 and verify it.",
+        },
+        request.job.signal ?? new AbortController().signal,
+      );
+      return {};
+    });
 
     await expect(
-      generateHandoffDraft(createGenerationContext(), "Finish phase 1.", "medium"),
+      generateHandoffDraft(
+        createGenerationContext(),
+        "Finish phase 1.",
+        "medium",
+        undefined,
+        false,
+        { resolveService: async () => fixture.service },
+      ),
     ).rejects.toThrow("Handoff title must be 64 characters or less.");
   });
 
-  it("rejects extraction runs that do not call the structured tool", async () => {
-    createAgentSessionMock.mockResolvedValue(createMockAgentSession(undefined));
+  it("returns undefined when caller cancellation reaches the supervised job", async () => {
+    const controller = new AbortController();
+    let supervisedSignal: AbortSignal | undefined;
+    const fixture = createAgentRouterV2ServiceFixture(async (request) => {
+      supervisedSignal = request.job.signal;
+      if (!supervisedSignal?.aborted) {
+        await new Promise<void>((resolve) =>
+          supervisedSignal?.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      }
+      return { status: "cancelled" };
+    });
 
-    await expect(
-      generateHandoffDraft(createGenerationContext(), "Finish phase 1.", "medium"),
-    ).rejects.toThrow("Handoff extraction did not return structured context.");
+    const running = generateHandoffDraft(
+      createGenerationContext(),
+      "Finish phase 1.",
+      "medium",
+      controller.signal,
+      false,
+      { resolveService: async () => fixture.service },
+    );
+    controller.abort("cancelled by test");
+
+    await expect(running).resolves.toBeUndefined();
+    expect(supervisedSignal?.aborted).toBe(true);
   });
 
-  it("includes the goal and conversation in the extraction prompt", () => {
+  it("builds minimized task metadata and the unchanged extraction prompt", () => {
+    const conversation = "user: PRIVATE_CONVERSATION";
+    const task = buildHandoffTaskContract("session-123", conversation);
+    const serialized = JSON.stringify(task);
     const prompt = buildExtractionPrompt("user: hello", "Finish phase 1.");
 
+    expect(task.requirements).toMatchObject({
+      sideEffectClass: "read",
+      dataSensitivity: "sensitive",
+      output: { kind: "tool", contractName: "session-handoff-context.v1" },
+    });
+    expect(task.requirements.allowedTools).toEqual([
+      "read",
+      "grep",
+      "find",
+      "ls",
+      "create_handoff_context",
+    ]);
+    expect(serialized).not.toContain("PRIVATE_CONVERSATION");
+    expect(serialized).not.toContain("session-123");
     expect(prompt).toContain("## Conversation\nuser: hello");
     expect(prompt).toContain("## Goal\nFinish phase 1.");
     expect(prompt).toContain("Call create_handoff_context exactly once.");
   });
 });
 
-function createMockAgentSession(toolArguments: unknown, onPrompt?: (prompt: string) => void) {
-  return {
-    session: {
-      async prompt(prompt: string) {
-        onPrompt?.(prompt);
-        if (!toolArguments) {
-          return;
-        }
-
-        const [options] = createAgentSessionMock.mock.calls.at(-1) ?? [];
-        const [tool] = options.customTools;
-        await tool.execute("call-1", toolArguments);
-      },
-      async abort() {},
-      dispose() {},
-    },
-    extensionsResult: { extensions: [], errors: [] },
-  };
-}
-
 function createGenerationContext() {
-  const modelRegistry = {
-    async getApiKeyAndHeaders() {
-      return { ok: true, apiKey: "test-key", headers: undefined };
-    },
-  };
-
   return {
     cwd: "/tmp/project",
-    model: { provider: "openai", id: "gpt-5.4", reasoning: true },
-    modelRegistry,
+    model: undefined,
+    modelRegistry: { foregroundSentinel: "must-not-select" },
     sessionManager: {
       getEntries() {
         return [

@@ -2,7 +2,6 @@ import type { ExtensionAPI, Theme, ToolDefinition } from "@earendil-works/pi-cod
 import { getKeybindings, type Keybinding, Text } from "@earendil-works/pi-tui";
 import { type RouteAuditRecord, renderRouteAudit } from "pi-agent-router";
 import { Type } from "typebox";
-import { runSessionAskAgent } from "./session-ask/agent.ts";
 import { createRoutedSessionAskRunner } from "./session-ask/routed-agent.ts";
 import type { SessionAskRunner } from "./session-ask/runner.ts";
 import {
@@ -41,7 +40,6 @@ export interface SessionAskExtensionDependencies {
 }
 
 function createSessionAskExecute(
-  pi: ExtensionAPI,
   runner: SessionAskRunner,
   settings: ReturnType<typeof loadSettings>,
 ): ToolDefinition["execute"] {
@@ -77,21 +75,26 @@ function createSessionAskExecute(
       details: progressDetails,
     });
 
-    const agentResult = await runner({
-      ctx,
-      target,
-      question,
-      indexPath: settings.index.path,
-      askSettings: settings.ask,
-      thinkingLevel: pi.getThinkingLevel(),
-      signal,
-      onProgress: (message) => {
-        onUpdate?.({
-          content: [{ type: "text", text: message }],
-          details: progressDetails,
-        });
-      },
-    });
+    let agentResult;
+    try {
+      agentResult = await runner({
+        ctx,
+        target,
+        question,
+        indexPath: settings.index.path,
+        askSettings: settings.ask,
+        signal,
+        onProgress: (message) => {
+          onUpdate?.({
+            content: [{ type: "text", text: message }],
+            details: progressDetails,
+          });
+        },
+      });
+    } catch (error) {
+      if (signal?.aborted) throw new Error("Session ask was cancelled.");
+      throw error;
+    }
     if (signal?.aborted) throw new Error("Session ask was cancelled.");
 
     const answer = agentResult?.answer || "Could not determine an answer from the session.";
@@ -184,14 +187,10 @@ export function createSessionAskExtension(
           description: "What to extract, verify, or explain from that session",
         }),
       }),
-      execute: createSessionAskExecute(pi, runner, settings),
+      execute: createSessionAskExecute(runner, settings),
       renderResult: renderSessionAskResult,
     });
   };
-}
-
-export function createLegacySessionAskExtension(): (pi: ExtensionAPI) => void {
-  return createSessionAskExtension({ runner: runSessionAskAgent });
 }
 
 const sessionAskExtension = createSessionAskExtension();
