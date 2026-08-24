@@ -18,6 +18,7 @@ import {
   SessionManager,
   serializeConversation,
 } from "@earendil-works/pi-coding-agent";
+import { resolveNestedAgentRuntimeOptions } from "pi-agent-router/execution";
 import { type Static, Type } from "typebox";
 import { parseTypeBoxValue } from "../shared/typebox.ts";
 
@@ -185,9 +186,10 @@ async function runHandoffExtractionAgent(
     },
   });
 
+  const agentDir = getAgentDir();
   const resourceLoader = new DefaultResourceLoader({
     cwd: ctx.cwd,
-    agentDir: getAgentDir(),
+    agentDir,
     noExtensions: true,
     noPromptTemplates: true,
     noSkills: true,
@@ -195,16 +197,25 @@ async function runHandoffExtractionAgent(
   });
   await resourceLoader.reload();
 
-  const { session } = await createAgentSession({
-    cwd: ctx.cwd,
+  const runtimeOptions = await resolveNestedAgentRuntimeOptions({
+    agentDir,
     model,
     modelRegistry: ctx.modelRegistry,
+  });
+  const sessionOptions = {
+    cwd: ctx.cwd,
+    agentDir,
+    model,
+    ...runtimeOptions,
     ...(thinkingLevel ? { thinkingLevel } : {}),
     tools: ["read", "grep", "find", "ls", "create_handoff_context"],
     customTools: [createHandoffContextTool],
     resourceLoader,
     sessionManager: SessionManager.inMemory(ctx.cwd),
-  });
+  };
+  const { session } = await createAgentSession(
+    sessionOptions as Parameters<typeof createAgentSession>[0],
+  );
 
   const abortHandler = (): void => {
     void session.abort();

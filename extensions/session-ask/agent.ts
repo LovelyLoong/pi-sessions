@@ -8,6 +8,7 @@ import {
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import type { RouteAuditRecord } from "pi-agent-router";
+import { resolveNestedAgentRuntimeOptions } from "pi-agent-router/execution";
 import { type Static, Type } from "typebox";
 import { resolveConfiguredModel } from "../shared/model.ts";
 import {
@@ -272,9 +273,10 @@ export async function runSessionAskAgent(params: {
   });
 
   const cwd = attempt.cwd;
+  const agentDir = getAgentDir();
   const resourceLoader = new DefaultResourceLoader({
     cwd,
-    agentDir: getAgentDir(),
+    agentDir,
     noExtensions: true,
     noPromptTemplates: true,
     noSkills: true,
@@ -289,19 +291,38 @@ export async function runSessionAskAgent(params: {
   const debugSessionPath = params.askSettings?.persistRuns
     ? sessionManager.getSessionFile()
     : undefined;
-  const { session } = await createAgentSession({
-    cwd,
+  const runtimeOptions = await resolveNestedAgentRuntimeOptions({
+    agentDir,
     model,
     modelRegistry: params.ctx.modelRegistry,
+  });
+  const sessionOptions = {
+    cwd,
+    agentDir,
+    model,
+    ...runtimeOptions,
     ...(thinkingLevel ? { thinkingLevel } : {}),
     tools: attempt.tools,
     customTools: attempt.customTools,
     resourceLoader,
     sessionManager,
-  });
+  };
+  const { session } = await createAgentSession(
+    sessionOptions as Parameters<typeof createAgentSession>[0],
+  );
 
   const abortHandler = (): void => {
     void session.abort();
+  };
+  const runAttempt = async (attemptNumber: number): Promise<void> => {
+    const prompt =
+      attemptNumber === 1
+        ? attempt.prompt
+        : `You did not call ${PROVIDE_RESULTS_TOOL_NAME}. Continue from your prior work and call ${PROVIDE_RESULTS_TOOL_NAME} exactly once with the final markdown answer.`;
+    await session.prompt(prompt);
+    if (!attempt.captureResult() && attemptNumber < MAX_SESSION_ASK_ATTEMPTS) {
+      return runAttempt(attemptNumber + 1);
+    }
   };
 
   try {
@@ -311,16 +332,7 @@ export async function runSessionAskAgent(params: {
       return undefined;
     }
 
-    for (let attemptNumber = 1; attemptNumber <= MAX_SESSION_ASK_ATTEMPTS; attemptNumber += 1) {
-      const prompt =
-        attemptNumber === 1
-          ? attempt.prompt
-          : `You did not call ${PROVIDE_RESULTS_TOOL_NAME}. Continue from your prior work and call ${PROVIDE_RESULTS_TOOL_NAME} exactly once with the final markdown answer.`;
-      await session.prompt(prompt);
-      if (attempt.captureResult()) {
-        break;
-      }
-    }
+    await runAttempt(1);
   } finally {
     params.signal?.removeEventListener("abort", abortHandler);
     session.dispose();

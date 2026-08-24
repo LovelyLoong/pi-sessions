@@ -24,6 +24,18 @@ afterEach(() => {
   delete process.env.TERM_PROGRAM;
 });
 
+function parseJsonLine(line: string | undefined): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(line ?? "{}");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("Expected a JSON object");
+    }
+    return parsed as Record<string, unknown>;
+  } catch (error) {
+    throw new Error("Invalid JSONL test fixture", { cause: error });
+  }
+}
+
 describe("session handoff spawn helpers", () => {
   it("creates a child session file with parent lineage and optional title", () => {
     const sessionDir = mkdtempSync(join(tmpdir(), "pi-sessions-handoff-spawn-"));
@@ -38,8 +50,8 @@ describe("session handoff spawn helpers", () => {
     const lines = readFileSync(created.sessionFile, "utf8").trim().split("\n");
     expect(lines).toHaveLength(2);
 
-    const header = JSON.parse(lines[0] ?? "{}");
-    const sessionInfo = JSON.parse(lines[1] ?? "{}");
+    const header = parseJsonLine(lines[0]);
+    const sessionInfo = parseJsonLine(lines[1]);
 
     expect(created.sessionId).toBe(header.id);
     expect(header).toMatchObject({
@@ -288,6 +300,7 @@ function createPiApi(result?: { code?: number; stdout?: string; stderr?: string 
     getFlag: vi.fn(),
     registerMessageRenderer: vi.fn(),
     registerEntryRenderer: vi.fn(),
+    registerMarkdownTransformer: vi.fn(),
     sendMessage: vi.fn(),
     sendUserMessage: vi.fn(),
     appendEntry: vi.fn(),
@@ -313,7 +326,7 @@ function createPiApi(result?: { code?: number; stdout?: string; stderr?: string 
       emit: vi.fn(),
       on: vi.fn().mockReturnValue(() => {}),
     },
-  };
+  } as unknown as ExtensionAPI;
 }
 
 function createMetadata() {

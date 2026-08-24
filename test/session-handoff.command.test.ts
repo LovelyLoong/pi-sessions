@@ -278,6 +278,7 @@ function createPiApi(
     getFlag: vi.fn(),
     registerMessageRenderer: vi.fn(),
     registerEntryRenderer: vi.fn(),
+    registerMarkdownTransformer: vi.fn(),
     sendMessage: vi.fn(),
     sendUserMessage: vi.fn(),
     appendEntry: vi.fn(),
@@ -298,7 +299,7 @@ function createPiApi(
       emit: vi.fn(),
       on: vi.fn().mockReturnValue(() => {}),
     },
-  };
+  } as unknown as ExtensionAPI;
 }
 
 function createCommandContext(options?: { hasMessages?: boolean; switchCancelled?: boolean }) {
